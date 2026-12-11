@@ -102,34 +102,88 @@ final class AppModel {
         }
     }
 
-    /// Not undoable: the video file is deleted too. Views confirm first.
+    /// Not undoable: the video files are deleted too. Views confirm first.
     func deleteGame(_ id: UUID) {
         guard let game = game(id) else { return }
-        try? store?.deleteVideo(named: game.videoFileName)
+        for clip in game.clips { try? store?.deleteVideo(named: clip.videoFileName) }
         library.games.removeAll { $0.id == id }
         clearUndo()
         save()
     }
 
-    func videoURL(for game: Game) -> URL? { store?.videoURL(for: game) }
+    func videoURL(for clip: Clip) -> URL? { store?.videoURL(for: clip) }
 
-    /// Brings a video into the library. Copying a long 1080p60 practice file
-    /// can take a while, so it runs off the main thread.
-    func importFilm(from url: URL, move: Bool, teamID: UUID, title: String, opponent: String) async throws {
-        guard let store else { throw ImportError.noLibrary }
-        let name = try await Task.detached(priority: .userInitiated) {
-            try store.importVideo(from: url, move: move)
-        }.value
-        let info = try await VideoProbe.probe(store.filmDirectory.appendingPathComponent(name))
-        let game = Game(teamID: teamID, title: title.isEmpty ? "Film" : title, opponent: opponent,
-                        videoFileName: name, frameRate: info.frameRate, durationSeconds: info.duration)
+    /// Starts an empty practice or game; clips are added with importClips.
+    func createGame(teamID: UUID, title: String, opponent: String) -> UUID {
+        let fallback = "Practice " + Date().formatted(date: .abbreviated, time: .omitted)
+        let game = Game(teamID: teamID, title: title.isEmpty ? fallback : title, opponent: opponent)
         library.games.insert(game, at: 0)
+        clearUndo()
+        save()
+        return game.id
+    }
+
+    /// Copies videos into the library and adds them to the end of a game's
+    /// timeline. With `onePlayPerClip` (drone started and stopped for each
+    /// rep), each clip becomes a play. Copying runs off the main thread.
+    ///
+    /// Clips are ordered by the recording date in their metadata when every
+    /// clip has one, otherwise in the order they were picked.
+    /// Returns how many clips failed to import.
+    @discardableResult
+    func importClips(_ videos: [IncomingVideo], into gameID: UUID, onePlayPerClip: Bool) async throws -> Int {
+        guard let store else { throw ImportError.noLibrary }
+        var clips: [Clip] = []
+        var failures = 0
+        for video in videos {
+            do {
+                let name = try await Task.detached(priority: .userInitiated) {
+                    try store.importVideo(from: video.url, move: video.move)
+                }.value
+                do {
+                    let info = try await VideoProbe.probe(store.filmDirectory.appendingPathComponent(name))
+                    guard info.frameCount > 0 else { throw VideoProbe.ProbeError.noVideo }
+                    clips.append(Clip(videoFileName: name, frameRate: info.frameRate, frameCount: info.frameCount,
+                                      originalName: video.originalName, recordedAt: info.recordedAt))
+                } catch {
+                    try? store.deleteVideo(named: name)
+                    throw error
+                }
+            } catch {
+                failures += 1
+            }
+        }
+        if clips.allSatisfy({ $0.recordedAt != nil }) {
+            clips.sort { ($0.recordedAt ?? .distantPast) < ($1.recordedAt ?? .distantPast) }
+        }
+        guard !clips.isEmpty, let i = library.games.firstIndex(where: { $0.id == gameID }) else {
+            if failures > 0 { throw ImportError.nothingImported(failures) }
+            return failures
+        }
+        library.games[i].appendClips(clips, onePlayPerClip: onePlayPerClip)
+        clearUndo()
+        save()
+        return failures
+    }
+
+    /// Deletes one clip's video and the plays cut from it. Not undoable.
+    func removeClip(_ clipID: UUID, from gameID: UUID) {
+        guard let i = library.games.firstIndex(where: { $0.id == gameID }) else { return }
+        if let name = library.games[i].removeClip(id: clipID) {
+            try? store?.deleteVideo(named: name)
+        }
         clearUndo()
         save()
     }
 
     enum ImportError: LocalizedError {
         case noLibrary
-        var errorDescription: String? { "The film library is not available." }
+        case nothingImported(Int)
+        var errorDescription: String? {
+            switch self {
+            case .noLibrary: "The film library is not available."
+            case .nothingImported(let n): n == 1 ? "That video couldn't be imported." : "None of the \(n) videos could be imported."
+            }
+        }
     }
 }

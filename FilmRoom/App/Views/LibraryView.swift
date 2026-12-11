@@ -47,7 +47,7 @@ struct LibraryView: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(game.title).font(.headline)
-                                Text("\(game.plays.count) plays · \(String(format: "%.2f", game.frameRate.framesPerSecond)) fps · \(game.date.formatted(date: .abbreviated, time: .omitted))")
+                                Text("\(game.plays.count) plays · \(game.clips.count == 1 ? "1 clip" : "\(game.clips.count) clips") · \(String(format: "%.2f", game.frameRate.framesPerSecond)) fps · \(game.date.formatted(date: .abbreviated, time: .omitted))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -110,18 +110,20 @@ extension LibraryView {
     }
 }
 
-/// Pick a team, name the film, then choose Photos (where DJI Fly saves
-/// downloads) or Files (SD card reader, USB drive, AirDrop, other teams' film).
+/// New practice or game: pick a team, name it, then choose clips from
+/// Photos (where DJI Fly saves downloads) or Files (SD card reader, USB
+/// drive, AirDrop, film from another team). Many clips can be picked at once.
 struct ImportFilmSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var teamID: UUID?
     @State private var title = ""
     @State private var opponent = ""
-    @State private var photoItem: PhotosPickerItem?
+    @State private var photoItems: [PhotosPickerItem] = []
     @State private var showFiles = false
     @State private var isImporting = false
     @State private var errorText: String?
+    @AppStorage("onePlayPerClip") private var onePlayPerClip = true
 
     var body: some View {
         NavigationStack {
@@ -133,61 +135,62 @@ struct ImportFilmSheet: View {
                 TextField("Opponent (optional)", text: $opponent)
 
                 Section {
-                    PhotosPicker(selection: $photoItem, matching: .videos) {
-                        Label("From Photos", systemImage: "photo.on.rectangle")
-                    }
-                    Button("From Files", systemImage: "folder") { showFiles = true }
+                    Toggle("Each clip is one play", isOn: $onePlayPerClip)
                 } footer: {
-                    Text("The video is copied into the app, so long practice files can take a minute.")
+                    Text("On when the drone is started and stopped for every rep. Turn off for one long recording or game film, then split plays by hand.")
+                }
+
+                Section {
+                    PhotosPicker(selection: $photoItems, maxSelectionCount: nil,
+                                 selectionBehavior: .ordered, matching: .videos) {
+                        Label("Choose clips from Photos", systemImage: "photo.on.rectangle")
+                    }
+                    Button("Choose clips from Files", systemImage: "folder") { showFiles = true }
+                } footer: {
+                    Text("Clips are copied into the app and put in recording order when the files carry a date.")
                 }
                 .disabled(teamID == nil || isImporting)
 
                 if isImporting { ProgressView("Importing…") }
                 if let errorText { Text(errorText).foregroundStyle(.red) }
             }
-            .navigationTitle("Import film")
+            .navigationTitle("New practice or game")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
             .onAppear { teamID = teamID ?? model.library.teams.first?.id }
-            .onChange(of: photoItem) { _, item in
-                guard let item else { return }
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
                 Task {
-                    await runImport {
-                        guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
-                            throw CocoaError(.fileReadUnknown)
-                        }
-                        return (movie.url, true)
-                    }
+                    await runImport { try await IncomingVideoLoader.fromPhotos(items) }
+                    photoItems = []
                 }
             }
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie]) { result in
-                Task {
-                    await runImport {
-                        let url = try result.get()
-                        // Files outside our sandbox need scoped access while copying.
-                        guard url.startAccessingSecurityScopedResource() else { return (url, false) }
-                        // Copy to temp while access is open, then move into the library.
-                        defer { url.stopAccessingSecurityScopedResource() }
-                        let temp = FileManager.default.temporaryDirectory
-                            .appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
-                        try FileManager.default.copyItem(at: url, to: temp)
-                        return (temp, true)
-                    }
-                }
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie],
+                          allowsMultipleSelection: true) { result in
+                Task { await runImport { try IncomingVideoLoader.fromFiles(try result.get()) } }
             }
         }
     }
 
-    private func runImport(_ source: () async throws -> (URL, Bool)) async {
+    private func runImport(_ load: () async throws -> [IncomingVideo]) async {
         guard let teamID else { return }
         isImporting = true
         errorText = nil
         defer { isImporting = false }
         do {
-            let (url, move) = try await source()
-            try await model.importFilm(from: url, move: move, teamID: teamID, title: title, opponent: opponent)
-            dismiss()
+            let videos = try await load()
+            guard !videos.isEmpty else { return }
+            let gameID = model.createGame(teamID: teamID, title: title, opponent: opponent)
+            do {
+                let failed = try await model.importClips(videos, into: gameID, onePlayPerClip: onePlayPerClip)
+                if failed > 0 { model.lastError = "\(failed) clip(s) couldn't be imported." }
+                dismiss()
+            } catch {
+                // Don't leave an empty practice behind.
+                if model.game(gameID)?.clips.isEmpty ?? false { model.deleteGame(gameID) }
+                throw error
+            }
         } catch {
             errorText = "Import failed: \(error.localizedDescription)"
         }

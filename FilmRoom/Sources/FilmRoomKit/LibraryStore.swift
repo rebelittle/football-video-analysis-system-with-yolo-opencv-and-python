@@ -18,7 +18,11 @@ public final class LibraryStore: Sendable {
     public func load() throws -> Library {
         guard FileManager.default.fileExists(atPath: libraryURL.path) else { return Library() }
         let data = try Data(contentsOf: libraryURL)
-        return try Self.makeDecoder().decode(Library.self, from: data)
+        var library = try Self.makeDecoder().decode(Library.self, from: data)
+        // Older files are converted while decoding (see Game.init(from:)),
+        // so they are saved back in the current format.
+        library.schemaVersion = Library.currentSchema
+        return library
     }
 
     /// Atomic write, so a crash mid-save never leaves a half-written file.
@@ -27,8 +31,8 @@ public final class LibraryStore: Sendable {
         try data.write(to: libraryURL, options: .atomic)
     }
 
-    public func videoURL(for game: Game) -> URL {
-        filmDirectory.appendingPathComponent(game.videoFileName)
+    public func videoURL(for clip: Clip) -> URL {
+        filmDirectory.appendingPathComponent(clip.videoFileName)
     }
 
     /// Puts a picked video into the Film folder under a unique name and

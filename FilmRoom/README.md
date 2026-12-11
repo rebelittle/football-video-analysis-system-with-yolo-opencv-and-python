@@ -12,7 +12,10 @@ only as design reference. No code from it is used here.
 
 | Area | What works |
 | --- | --- |
-| Import | From Photos (where DJI Fly saves downloads) or Files (SD card reader, USB drive, AirDrop, film from another team). Any frame rate; 59.94 and 60fps are handled exactly. |
+| Practices and games | A practice or game is a set of clips played back to back on one timeline. With **Each clip is one play** on (the default), every drone clip becomes a play, which fits starting and stopping the drone for each rep. Turn it off for one long recording or another team's game film and split plays by hand. |
+| Import | Pick many clips at once from Photos (where DJI Fly saves downloads) or Files (SD card reader, USB drive, AirDrop). Clips are put in recording order when the files carry a date. Any frame rate; 59.94 and 60fps are handled exactly. |
+| Between reps | In the film room, **Add clips** (top toolbar) adds the clip you just saved; it becomes the next play and starts playing. |
+| Storage | Long-press a play and choose **Delete clip video** to free space (removes that clip's plays and tags; asks first). |
 | Play splitting | Scrub to the snap and tap **New play** (N). After the whistle, tap **End play** (E) so replays skip the huddle. Merge or delete from a play's context menu. |
 | Review | 16:9 video with hideable side panels and full screen (F). Whole-film timeline with every play marked (tap to jump), a fine scrub bar for the current play (tap to jump), frame-accurate 1 and 10 frame steps, drag sideways on the video to jog, ¼x to 2x. **Loop** and **Autoplay** toggles control what happens when you pick a play. |
 | Undo | Undo/redo for tags, play marks, play info and roster edits (toolbar buttons or Cmd-Z). Deleting a team or film asks first and can't be undone. |
@@ -71,16 +74,20 @@ Set your Apple ID team under Signing & Capabilities, and change the
   iPad Air 11-inch simulator. 16/16 core tests passed; a 60fps test video
   imported at 60.00 fps; frame steps landed on the burned-in frame number;
   a shared sack gave 0.5 each; plays and tags survived reopening.
-- v0.2 (film screen polish, end-of-play marks, undo) was written after that
-  run and needs the same check.
+- v0.2.2 (commit 43fc978): film screen polish, end-of-play marks, undo,
+  portrait layout. 18/18 tests; every layout check passed in landscape and
+  portrait on the iPad Air 11-inch simulator.
+- v0.3 (clips: one play per clip, multi-clip import, Add clips, delete clip
+  video, library migration) needs the same check.
 
-## Practice-day workflow (v0.1)
+## Practice-day workflow
 
-1. Fly and record. 2. Download the clip in DJI Fly (it lands in Photos).
-3. Import from Photos, split plays, review and tag.
+1. Start recording at the line, stop after the whistle.
+2. Save the clip in DJI Fly (it lands in Photos).
+3. In Film Room, tap **Add clips**, pick it: it becomes the next play and plays right away. Tag it, then fly the next rep.
 
-This is not yet live "between every rep" replay, because the drone app holds
-the video until you download it. See the live-feed step below.
+This is not yet live replay straight from the drone feed, because the drone
+app holds the clip until you save it. See the live-feed step below.
 
 ## Later (marked, not built)
 

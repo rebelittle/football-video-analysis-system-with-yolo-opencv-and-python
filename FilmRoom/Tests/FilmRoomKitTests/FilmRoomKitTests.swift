@@ -152,8 +152,8 @@ final class StoreAndExportTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try LibraryStore(directory: dir)
         let team = Team(name: "Ohio State Club", players: [Player(number: 22, name: "Smith", position: "LB")])
-        let game = Game(teamID: team.id, title: "Practice", videoFileName: "x.mov",
-                        frameRate: .fps5994, durationSeconds: 120,
+        let game = Game(teamID: team.id, title: "Practice", frameRate: .fps5994,
+                        clips: [Clip(videoFileName: "x.mov", frameRate: .fps5994, frameCount: 7193)],
                         plays: [Play(start: 0, end: 6, tags: [StatTag(kind: .sack, playerIDs: [team.players[0].id])])])
         let lib = Library(teams: [team], games: [game])
         try store.save(lib)
@@ -178,5 +178,75 @@ final class StoreAndExportTests: XCTestCase {
         XCTAssertEqual(ps[0].position, "LB")
         XCTAssertEqual(ps[1].position, "")
         XCTAssertEqual(ps[2].position, "FS")
+    }
+}
+
+final class ClipTests: XCTestCase {
+    let r = FrameRate.fps60
+
+    func clip(_ seconds: Int) -> Clip {
+        Clip(videoFileName: UUID().uuidString + ".mp4", frameRate: r, frameCount: seconds * 60)
+    }
+
+    func testOnePlayPerClip() {
+        var game = Game(teamID: UUID(), title: "Practice")
+        game.appendClips([clip(8), clip(6), clip(10)], onePlayPerClip: true)
+        XCTAssertEqual(game.durationSeconds, 24)
+        XCTAssertEqual(game.clipStarts, [0, 8, 14])
+        XCTAssertEqual(game.clipBoundaries, [8, 14])
+        XCTAssertEqual(game.plays.map(\.start), [0, 8, 14])
+        XCTAssertEqual(game.plays.map(\.end), [8, 14, 24])
+        XCTAssertEqual(game.clipIndex(at: 13.9), 1)
+        XCTAssertEqual(game.clipIndex(at: 14), 2)
+        XCTAssertNil(game.clipIndex(at: 24))
+        // Adding the next rep later appends a play at the end.
+        game.appendClips([clip(5)], onePlayPerClip: true)
+        XCTAssertEqual(game.plays.last?.start, 24)
+        XCTAssertEqual(game.plays.last?.end, 29)
+    }
+
+    func testRemoveClipShiftsLaterPlays() {
+        var game = Game(teamID: UUID(), title: "Practice")
+        game.appendClips([clip(8), clip(6), clip(10)], onePlayPerClip: true)
+        let removed = game.removeClip(id: game.clips[1].id)
+        XCTAssertNotNil(removed)
+        XCTAssertEqual(game.clips.count, 2)
+        XCTAssertEqual(game.plays.map(\.start), [0, 8])
+        XCTAssertEqual(game.plays.map(\.end), [8, 18])
+    }
+
+    func testSnapInGapStopsAtClipEnd() {
+        var game = Game(teamID: UUID(), title: "Practice")
+        game.appendClips([clip(10), clip(10)], onePlayPerClip: true)
+        PlaySplitter.endPlay(&game.plays, at: 6, frameRate: r)          // trim rep 1
+        PlaySplitter.markSnap(&game.plays, at: 7, duration: game.durationSeconds,
+                              frameRate: r, clipBoundaries: game.clipBoundaries)
+        XCTAssertEqual(game.plays.map(\.start), [0, 7, 10])
+        XCTAssertEqual(game.plays[1].end, 10)                          // not past the clip
+    }
+
+    func testDeleteDoesNotAbsorbAcrossClips() {
+        var game = Game(teamID: UUID(), title: "Practice")
+        game.appendClips([clip(10), clip(10)], onePlayPerClip: true)
+        PlaySplitter.delete(&game.plays, index: 1, clipBoundaries: game.clipBoundaries)
+        XCTAssertEqual(game.plays.map(\.end), [10])
+    }
+
+    func testLegacyGameDecodes() throws {
+        let teamID = UUID(), gameID = UUID()
+        let json = """
+        {"id":"\(gameID)","teamID":"\(teamID)","title":"Old","opponent":"","date":0,
+         "videoFileName":"old.mov","frameRate":{"frameDuration":1,"timescale":60},
+         "durationSeconds":20,"plays":[{"id":"\(UUID())","start":0,"end":20,"playType":"","result":"","notes":"","tags":[]}]}
+        """
+        let game = try JSONDecoder().decode(Game.self, from: Data(json.utf8))
+        XCTAssertEqual(game.clips.count, 1)
+        XCTAssertEqual(game.clips[0].videoFileName, "old.mov")
+        XCTAssertEqual(game.clips[0].frameCount, 1200)
+        XCTAssertEqual(game.durationSeconds, 20, accuracy: 1e-9)
+        XCTAssertEqual(game.plays.count, 1)
+        // Saves back in the new format.
+        let again = try JSONDecoder().decode(Game.self, from: try JSONEncoder().encode(game))
+        XCTAssertEqual(again, game)
     }
 }

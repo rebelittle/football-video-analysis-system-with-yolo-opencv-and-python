@@ -1,4 +1,6 @@
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 import FilmRoomKit
 
 /// The film room: play list | video + transport | tagging panel.
@@ -21,6 +23,14 @@ struct GameFilmView: View {
     @State private var showPlayListSheet = false
     @AppStorage("loopCurrentPlay") private var loopCurrentPlay = true
     @AppStorage("autoplayOnSelect") private var autoplayOnSelect = true
+    @AppStorage("onePlayPerClip") private var onePlayPerClip = true
+
+    // Adding clips between reps.
+    @State private var newClipItems: [PhotosPickerItem] = []
+    @State private var showClipFiles = false
+    @State private var isAddingClips = false
+    /// After clips are added, play the first new one once the video reloads.
+    @State private var pendingJumpToPlay: Int?
 
     private var game: Game? { model.game(gameID) }
 
@@ -89,12 +99,26 @@ struct GameFilmView: View {
             .statusBarHidden(fullScreen)
             #endif
             .toolbar { toolbarButtons }
-            .task(id: gameID) {
-                model.undoManager = undoManager
-                if let url = model.videoURL(for: game) {
-                    playback.load(url: url, frameRate: game.frameRate, duration: game.durationSeconds)
+            // Reload whenever the clip list changes (first open, clips
+            // added or deleted), keeping the playhead where it was.
+            .task(id: game.clips.map(\.id)) { await reloadVideo() }
+            .onChange(of: newClipItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task {
+                    await addClips { try await IncomingVideoLoader.fromPhotos(items) }
+                    newClipItems = []
                 }
-                playback.playRanges = game.plays.map { $0.start..<$0.end }
+            }
+            .fileImporter(isPresented: $showClipFiles, allowedContentTypes: [.movie],
+                          allowsMultipleSelection: true) { result in
+                Task { await addClips { try IncomingVideoLoader.fromFiles(try result.get()) } }
+            }
+            .overlay {
+                if isAddingClips {
+                    ProgressView("Adding clips…")
+                        .padding()
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
             }
             .onDisappear { playback.unload() }
             .onChange(of: game.plays.map { $0.start..<$0.end }) { _, ranges in
@@ -172,6 +196,21 @@ struct GameFilmView: View {
 
     @ToolbarContentBuilder
     private var toolbarButtons: some ToolbarContent {
+        // The between-reps button: pick the clip DJI Fly just saved and it
+        // becomes the next play and starts playing.
+        ToolbarItem(placement: .primaryAction) {
+            PhotosPicker(selection: $newClipItems, maxSelectionCount: nil,
+                         selectionBehavior: .ordered, matching: .videos) {
+                Label("Add clips", systemImage: "plus.rectangle.on.rectangle")
+            }
+            .disabled(isAddingClips)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Menu("More", systemImage: "ellipsis.circle") {
+                Button("Add clips from Files", systemImage: "folder") { showClipFiles = true }
+                Toggle("Each new clip is one play", isOn: $onePlayPerClip)
+            }
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("Undo", systemImage: "arrow.uturn.backward") { undoManager?.undo() }
             Button("Redo", systemImage: "arrow.uturn.forward") { undoManager?.redo() }
@@ -189,6 +228,44 @@ struct GameFilmView: View {
     }
 
     // MARK: Actions
+
+    private func reloadVideo() async {
+        model.undoManager = undoManager
+        guard let game = model.game(gameID) else { return }
+        let entries = game.clips.compactMap { clip in model.videoURL(for: clip).map { (url: $0, clip: clip) } }
+        if entries.isEmpty {
+            playback.unload()
+        } else {
+            do {
+                try await playback.load(clips: entries, frameRate: game.frameRate,
+                                        duration: game.durationSeconds, resumeAt: playback.currentSeconds)
+            } catch {
+                model.lastError = "Couldn't open the video: \(error.localizedDescription)"
+            }
+        }
+        playback.playRanges = game.plays.map { $0.start..<$0.end }
+        if let index = pendingJumpToPlay {
+            pendingJumpToPlay = nil
+            jump(to: index, in: game, autoplay: true)
+        }
+    }
+
+    private func addClips(_ load: () async throws -> [IncomingVideo]) async {
+        isAddingClips = true
+        defer { isAddingClips = false }
+        do {
+            let videos = try await load()
+            guard !videos.isEmpty else { return }
+            let playsBefore = model.game(gameID)?.plays.count ?? 0
+            let failed = try await model.importClips(videos, into: gameID, onePlayPerClip: onePlayPerClip)
+            if failed > 0 { model.lastError = "\(failed) clip(s) couldn't be imported." }
+            if let count = model.game(gameID)?.plays.count, count > playsBefore {
+                pendingJumpToPlay = playsBefore
+            }
+        } catch {
+            model.lastError = "Adding clips failed: \(error.localizedDescription)"
+        }
+    }
 
     /// Tapping a play in the list. Autoplay and loop are toggles in the
     /// transport bar and are remembered between launches.
@@ -219,7 +296,8 @@ struct GameFilmView: View {
     private func markSnap(_ game: Game) {
         let t = playback.currentSeconds
         model.updateGame(game.id, undoName: "New Play") { g in
-            PlaySplitter.markSnap(&g.plays, at: t, duration: g.durationSeconds, frameRate: g.frameRate)
+            PlaySplitter.markSnap(&g.plays, at: t, duration: g.durationSeconds, frameRate: g.frameRate,
+                                  clipBoundaries: g.clipBoundaries)
         }
     }
 
@@ -238,11 +316,14 @@ struct PlayListView: View {
     let currentIndex: Int?
     let onSelect: (Int) -> Void
     @State private var pendingDelete: Int?
+    @State private var pendingClipDelete: UUID?
 
     var body: some View {
         List {
             if game.plays.isEmpty {
-                Text("Scrub to a snap and tap New Play (N) to start splitting. Tap End Play (E) after the whistle to cut out the huddle.")
+                Text(game.clips.isEmpty
+                     ? "Tap Add clips to bring in drone clips. Each clip becomes a play."
+                     : "Scrub to a snap and tap New Play (N) to start splitting. Tap End Play (E) after the whistle to cut out the huddle.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array(game.plays.enumerated()), id: \.element.id) { index, play in
@@ -264,6 +345,11 @@ struct PlayListView: View {
                         }
                     }
                     Button("Delete play", systemImage: "trash", role: .destructive) { pendingDelete = index }
+                    if let c = game.clipIndex(at: play.start) {
+                        Button("Delete clip video", systemImage: "film.stack", role: .destructive) {
+                            pendingClipDelete = game.clips[c].id
+                        }
+                    }
                 }
             }
         }
@@ -274,12 +360,25 @@ struct PlayListView: View {
                             titleVisibility: .visible) {
             Button("Delete play and its tags", role: .destructive) {
                 if let i = pendingDelete {
-                    model.updateGame(game.id, undoName: "Delete Play") { PlaySplitter.delete(&$0.plays, index: i) }
+                    model.updateGame(game.id, undoName: "Delete Play") { g in
+                        PlaySplitter.delete(&g.plays, index: i, clipBoundaries: g.clipBoundaries)
+                    }
                 }
                 pendingDelete = nil
             }
         } message: {
             Text("You can undo this.")
+        }
+        .confirmationDialog("Delete this clip's video?",
+                            isPresented: Binding(get: { pendingClipDelete != nil },
+                                                 set: { if !$0 { pendingClipDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete clip and its plays", role: .destructive) {
+                if let id = pendingClipDelete { model.removeClip(id, from: game.id) }
+                pendingClipDelete = nil
+            }
+        } message: {
+            Text("Frees space on this iPad. The plays and tags from this clip are removed too, and this can't be undone.")
         }
     }
 

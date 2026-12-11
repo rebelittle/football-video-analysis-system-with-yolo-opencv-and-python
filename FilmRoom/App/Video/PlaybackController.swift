@@ -48,11 +48,19 @@ final class PlaybackController {
         if index != currentPlayIndex { currentPlayIndex = index }
     }
 
-    func load(url: URL, frameRate: FrameRate, duration: Double) {
+    /// Loads a practice or game: all of its clips joined back to back.
+    /// `resumeAt` keeps the playhead in place when clips are added.
+    func load(clips: [(url: URL, clip: Clip)], frameRate: FrameRate, duration: Double,
+              resumeAt: Double = 0) async throws {
+        let item = try await FilmComposer.makeItem(clips: clips)
+        load(item: item, frameRate: frameRate, duration: duration)
+        if resumeAt > 0 { seek(to: resumeAt) }
+    }
+
+    func load(item: AVPlayerItem, frameRate: FrameRate, duration: Double) {
         unload()
         self.frameRate = frameRate
         self.duration = duration
-        let item = AVPlayerItem(url: url)
         player.replaceCurrentItem(with: item)
         player.actionAtItemEnd = .pause
 
@@ -137,5 +145,53 @@ final class PlaybackController {
                 self.runPendingSeek()
             }
         }
+    }
+}
+
+/// Joins clips into one AVComposition so the timeline, scrubbing, frame
+/// stepping and play loops work across clips exactly as within one file.
+/// No video is copied or re-encoded; the composition points at the files.
+enum FilmComposer {
+    static func makeItem(clips: [(url: URL, clip: Clip)]) async throws -> AVPlayerItem {
+        let composition = AVMutableComposition()
+        guard let videoTrack = composition.addMutableTrack(withMediaType: .video,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw ComposeError.noTrack
+        }
+        var audioTrack: AVMutableCompositionTrack?
+        var cursor = CMTime.zero
+        for (index, entry) in clips.enumerated() {
+            let asset = AVURLAsset(url: entry.url)
+            // Exactly frameCount frames, so clip starts line up with
+            // Game.clipStarts in the library.
+            let rate = entry.clip.frameRate
+            let length = CMTime(value: CMTimeValue(Int64(entry.clip.frameCount) * rate.frameDuration),
+                                timescale: rate.timescale)
+            let range = CMTimeRange(start: .zero, duration: length)
+            if let source = try await asset.loadTracks(withMediaType: .video).first {
+                try videoTrack.insertTimeRange(range, of: source, at: cursor)
+                if index == 0 { videoTrack.preferredTransform = try await source.load(.preferredTransform) }
+            } else {
+                // Missing video: keep the timeline lengths right anyway.
+                videoTrack.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+            }
+            // Drone clips usually have no audio; other teams' film may.
+            if let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first {
+                if audioTrack == nil {
+                    audioTrack = composition.addMutableTrack(withMediaType: .audio,
+                                                             preferredTrackID: kCMPersistentTrackID_Invalid)
+                }
+                let audioLength = try await sourceAudio.load(.timeRange).duration
+                let audioRange = CMTimeRange(start: .zero, duration: CMTimeMinimum(length, audioLength))
+                try? audioTrack?.insertTimeRange(audioRange, of: sourceAudio, at: cursor)
+            }
+            cursor = cursor + length
+        }
+        return AVPlayerItem(asset: composition)
+    }
+
+    enum ComposeError: LocalizedError {
+        case noTrack
+        var errorDescription: String? { "Couldn't prepare the video for playback." }
     }
 }

@@ -74,7 +74,11 @@ public enum PlaySplitter {
     /// - In a gap (after a play was ended early), before the first play, or
     ///   after the last: inserts a play that runs to the next play's start,
     ///   or to the end of the video.
-    public static func markSnap(_ plays: inout [Play], at time: Double, duration: Double, frameRate: FrameRate) {
+    ///
+    /// `clipBoundaries` are the times where one clip ends and the next
+    /// starts; a new play never runs past the end of its clip.
+    public static func markSnap(_ plays: inout [Play], at time: Double, duration: Double,
+                                frameRate: FrameRate, clipBoundaries: [Double] = []) {
         let t = frameRate.snap(time)
         guard t >= 0, t < duration else { return }
         if index(of: t, in: plays) != nil {
@@ -83,7 +87,8 @@ public enum PlaySplitter {
         }
         if plays.contains(where: { $0.start == t }) { return }
         let insertAt = plays.firstIndex { $0.start > t } ?? plays.count
-        let end = insertAt < plays.count ? plays[insertAt].start : duration
+        var end = insertAt < plays.count ? plays[insertAt].start : duration
+        if let clipEnd = clipBoundaries.filter({ $0 > t }).min() { end = min(end, clipEnd) }
         plays.insert(Play(start: t, end: end), at: insertAt)
     }
 
@@ -98,11 +103,13 @@ public enum PlaySplitter {
         return true
     }
 
-    /// Deletes a play. If it directly followed the previous play (no gap),
-    /// the previous play takes over its time; otherwise the time becomes a gap.
-    public static func delete(_ plays: inout [Play], index: Int) {
+    /// Deletes a play. If it directly followed the previous play in the same
+    /// clip (no gap), the previous play takes over its time; otherwise the
+    /// time becomes a gap.
+    public static func delete(_ plays: inout [Play], index: Int, clipBoundaries: [Double] = []) {
         guard plays.indices.contains(index) else { return }
-        if index > 0, plays[index - 1].end == plays[index].start {
+        let start = plays[index].start
+        if index > 0, plays[index - 1].end == start, !clipBoundaries.contains(start) {
             plays[index - 1].end = plays[index].end
         }
         plays.remove(at: index)
