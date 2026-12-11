@@ -15,7 +15,10 @@ struct GameFilmView: View {
     @State private var showPlayList = true
     @State private var showTagPanel = true
     @State private var fullScreen = false
-    @State private var didPickDefaultLayout = false
+    /// Portrait iPad (about 820 pt wide) or a narrow Mac window: the tag
+    /// panel goes under the video and the play list opens as a sheet.
+    @State private var isCompact = false
+    @State private var showPlayListSheet = false
     @AppStorage("loopCurrentPlay") private var loopCurrentPlay = true
     @AppStorage("autoplayOnSelect") private var autoplayOnSelect = true
 
@@ -25,40 +28,55 @@ struct GameFilmView: View {
         if let game, let team = model.team(game.teamID) {
             let currentIndex = playback.currentPlayIndex.flatMap { game.plays.indices.contains($0) ? $0 : nil }
             GeometryReader { geo in
-                HStack(spacing: 0) {
-                    if showPlayList && !fullScreen {
-                        PlayListView(game: game, team: team, currentIndex: currentIndex,
-                                     onSelect: { select($0, in: game) })
-                            .frame(width: 230)
-                        Divider()
-                    }
-                    VStack(spacing: 0) {
-                        video(index: currentIndex)
-                        TransportBar(playback: playback, game: game, currentIndex: currentIndex,
-                                     loopCurrentPlay: $loopCurrentPlay,
-                                     autoplayOnSelect: $autoplayOnSelect,
-                                     onNewPlay: { markSnap(game) },
-                                     onEndPlay: { endPlay(game) },
-                                     onJumpPlay: { jump(to: $0, in: game, autoplay: false) })
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity)
-                    if showTagPanel && !fullScreen {
-                        Divider()
-                        TagPanel(gameID: game.id, team: team,
-                                 play: currentIndex.map { game.plays[$0] },
-                                 playNumber: currentIndex.map { $0 + 1 },
-                                 playback: playback)
-                            .frame(width: 320)
+                let compact = geo.size.width < 1000
+                Group {
+                    if compact {
+                        VStack(spacing: 0) {
+                            videoColumn(game: game, currentIndex: currentIndex)
+                            if showTagPanel && !fullScreen {
+                                Divider()
+                                tagPanel(game: game, team: team, currentIndex: currentIndex)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    } else {
+                        HStack(spacing: 0) {
+                            if showPlayList && !fullScreen {
+                                PlayListView(game: game, team: team, currentIndex: currentIndex,
+                                             onSelect: { select($0, in: game) })
+                                    .frame(width: 230)
+                                Divider()
+                            }
+                            VStack(spacing: 0) {
+                                videoColumn(game: game, currentIndex: currentIndex)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity)
+                            if showTagPanel && !fullScreen {
+                                Divider()
+                                tagPanel(game: game, team: team, currentIndex: currentIndex)
+                                    .frame(width: 320)
+                            }
+                        }
                     }
                 }
-                .onAppear {
-                    // Portrait iPad (about 820 pt wide): start with the play
-                    // list hidden so the video keeps a usable size.
-                    if !didPickDefaultLayout {
-                        didPickDefaultLayout = true
-                        if geo.size.width < 1000 { showPlayList = false }
-                    }
+                .onChange(of: compact, initial: true) { _, value in isCompact = value }
+            }
+            .sheet(isPresented: $showPlayListSheet) {
+                NavigationStack {
+                    PlayListView(game: game, team: team, currentIndex: currentIndex,
+                                 onSelect: { index in
+                                     showPlayListSheet = false
+                                     select(index, in: game)
+                                 })
+                        .navigationTitle("Plays")
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showPlayListSheet = false }
+                            }
+                        }
                 }
             }
             .navigationTitle(game.title)
@@ -87,7 +105,26 @@ struct GameFilmView: View {
         }
     }
 
-    // MARK: Video
+    // MARK: Pieces
+
+    private func videoColumn(game: Game, currentIndex: Int?) -> some View {
+        VStack(spacing: 0) {
+            video(index: currentIndex)
+            TransportBar(playback: playback, game: game, currentIndex: currentIndex,
+                         loopCurrentPlay: $loopCurrentPlay,
+                         autoplayOnSelect: $autoplayOnSelect,
+                         onNewPlay: { markSnap(game) },
+                         onEndPlay: { endPlay(game) },
+                         onJumpPlay: { jump(to: $0, in: game, autoplay: false) })
+        }
+    }
+
+    private func tagPanel(game: Game, team: Team, currentIndex: Int?) -> some View {
+        TagPanel(gameID: game.id, team: team,
+                 play: currentIndex.map { game.plays[$0] },
+                 playNumber: currentIndex.map { $0 + 1 },
+                 playback: playback)
+    }
 
     private func video(index: Int?) -> some View {
         PlayerSurface(player: playback.player)
@@ -95,7 +132,9 @@ struct GameFilmView: View {
             // letterboxing inside a square box.
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
-            .background(Color.black)
+            // ignoresSafeAreaEdges: [] keeps the black from bleeding up
+            // under the navigation bar and hiding the title.
+            .background(Color.black, ignoresSafeAreaEdges: [])
             .gesture(jogGesture)
             .overlay(alignment: .topLeading) {
                 Text(index.map { "Play \($0 + 1)" } ?? "Between plays")
@@ -133,8 +172,12 @@ struct GameFilmView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             Button("Undo", systemImage: "arrow.uturn.backward") { undoManager?.undo() }
             Button("Redo", systemImage: "arrow.uturn.forward") { undoManager?.redo() }
-            Button(showPlayList ? "Hide plays" : "Show plays", systemImage: "sidebar.left") {
-                withAnimation { showPlayList.toggle() }
+            Button(showPlayList && !isCompact ? "Hide plays" : "Show plays", systemImage: "sidebar.left") {
+                if isCompact {
+                    showPlayListSheet = true
+                } else {
+                    withAnimation { showPlayList.toggle() }
+                }
             }
             Button(showTagPanel ? "Hide tagging" : "Show tagging", systemImage: "sidebar.right") {
                 withAnimation { showTagPanel.toggle() }
@@ -212,8 +255,10 @@ struct PlayListView: View {
                 }
                 .listRowBackground(index == currentIndex ? Color.accentColor.opacity(0.2) : nil)
                 .contextMenu {
-                    Button("Merge with next", systemImage: "arrow.down.to.line") {
-                        model.updateGame(game.id, undoName: "Merge Plays") { PlaySplitter.mergeWithNext(&$0.plays, index: index) }
+                    if index + 1 < game.plays.count {
+                        Button("Merge with next", systemImage: "arrow.down.to.line") {
+                            model.updateGame(game.id, undoName: "Merge Plays") { PlaySplitter.mergeWithNext(&$0.plays, index: index) }
+                        }
                     }
                     Button("Delete play", systemImage: "trash", role: .destructive) { pendingDelete = index }
                 }
@@ -301,6 +346,8 @@ struct TransportBar: View {
             }
             .labelStyle(.iconOnly)
 
+            // Two short rows instead of one long one, so nothing wraps in
+            // the ~630 pt center column (landscape) or in portrait.
             HStack(spacing: 10) {
                 Picker("Speed", selection: Binding(get: { playback.playbackRate }, set: { playback.playbackRate = $0 })) {
                     Text("¼x").tag(Float(0.25))
@@ -309,19 +356,26 @@ struct TransportBar: View {
                     Text("2x").tag(Float(2))
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 180)
+                .frame(maxWidth: 200)
                 Toggle("Loop", isOn: $loopCurrentPlay)
                     .toggleStyle(.button)
+                    .fixedSize()
                 Toggle("Autoplay", isOn: $autoplayOnSelect)
                     .toggleStyle(.button)
-                Spacer()
+                    .fixedSize()
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
                 Button("End play", systemImage: "stop.circle", action: onEndPlay)
                     .keyboardShortcut("e", modifiers: [])
                     .buttonStyle(.bordered)
+                    .fixedSize()
                     .disabled(currentIndex == nil)
                 Button("New play", systemImage: "scissors", action: onNewPlay)
                     .keyboardShortcut("n", modifiers: [])
                     .buttonStyle(.borderedProminent)
+                    .fixedSize()
             }
         }
         .padding(12)
