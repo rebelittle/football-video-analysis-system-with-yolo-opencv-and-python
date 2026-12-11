@@ -47,7 +47,7 @@ struct LibraryView: View {
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(game.title).font(.headline)
-                                Text("\(game.plays.count) plays · \(game.clips.count == 1 ? "1 clip" : "\(game.clips.count) clips") · \(String(format: "%.2f", game.frameRate.framesPerSecond)) fps · \(game.date.formatted(date: .abbreviated, time: .omitted))")
+                                Text("\(game.plays.count == 1 ? "1 play" : "\(game.plays.count) plays") · \(game.clips.count == 1 ? "1 clip" : "\(game.clips.count) clips") · \(String(format: "%.2f", game.frameRate.framesPerSecond)) fps · \(game.date.formatted(date: .abbreviated, time: .omitted))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }

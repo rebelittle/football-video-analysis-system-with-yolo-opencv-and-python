@@ -31,6 +31,9 @@ struct GameFilmView: View {
     @State private var isAddingClips = false
     /// After clips are added, play the first new one once the video reloads.
     @State private var pendingJumpToPlay: Int?
+    /// Clip chosen from the "…" menu for deletion (the one at the playhead),
+    /// so a clip with no plays left can still be removed.
+    @State private var pendingClipDelete: UUID?
 
     private var game: Game? { model.game(gameID) }
 
@@ -112,6 +115,17 @@ struct GameFilmView: View {
             .fileImporter(isPresented: $showClipFiles, allowedContentTypes: [.movie],
                           allowsMultipleSelection: true) { result in
                 Task { await addClips { try IncomingVideoLoader.fromFiles(try result.get()) } }
+            }
+            .confirmationDialog("Delete the clip at the playhead?",
+                                isPresented: Binding(get: { pendingClipDelete != nil },
+                                                     set: { if !$0 { pendingClipDelete = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete clip and its plays", role: .destructive) {
+                    if let id = pendingClipDelete { model.removeClip(id, from: game.id) }
+                    pendingClipDelete = nil
+                }
+            } message: {
+                Text("Frees space on this iPad. Any plays and tags from this clip are removed too, and this can't be undone.")
             }
             .overlay {
                 if isAddingClips {
@@ -209,6 +223,12 @@ struct GameFilmView: View {
             Menu("More", systemImage: "ellipsis.circle") {
                 Button("Add clips from Files", systemImage: "folder") { showClipFiles = true }
                 Toggle("Each new clip is one play", isOn: $onePlayPerClip)
+                Divider()
+                Button("Delete clip at playhead", systemImage: "film.stack", role: .destructive) {
+                    if let game, let i = game.clipIndex(at: playback.currentSeconds) {
+                        pendingClipDelete = game.clips[i].id
+                    }
+                }
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -339,7 +359,9 @@ struct PlayListView: View {
                 }
                 .listRowBackground(index == currentIndex ? Color.accentColor.opacity(0.2) : nil)
                 .contextMenu {
-                    if index + 1 < game.plays.count {
+                    // Only within one clip: a play never spans two clips.
+                    if index + 1 < game.plays.count,
+                       game.clipIndex(at: play.start) == game.clipIndex(at: game.plays[index + 1].start) {
                         Button("Merge with next", systemImage: "arrow.down.to.line") {
                             model.updateGame(game.id, undoName: "Merge Plays") { PlaySplitter.mergeWithNext(&$0.plays, index: index) }
                         }

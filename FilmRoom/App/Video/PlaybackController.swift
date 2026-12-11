@@ -152,6 +152,9 @@ final class PlaybackController {
 /// stepping and play loops work across clips exactly as within one file.
 /// No video is copied or re-encoded; the composition points at the files.
 enum FilmComposer {
+    /// Main actor: AVPlayerItem is created here and handed to the player.
+    /// Building the composition only reads track info, no video decoding.
+    @MainActor
     static func makeItem(clips: [(url: URL, clip: Clip)]) async throws -> AVPlayerItem {
         let composition = AVMutableComposition()
         guard let videoTrack = composition.addMutableTrack(withMediaType: .video,
