@@ -43,7 +43,9 @@ struct TagPanel: View {
     // MARK: Pieces
 
     private var statPicker: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
+        // Adaptive columns: 4 across in the 320 pt side panel, more in
+        // portrait where the panel spans the full width.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64, maximum: 110), spacing: 8)], spacing: 8) {
             ForEach(StatKind.allCases, id: \.self) { k in
                 Button {
                     kind = k
@@ -72,7 +74,7 @@ struct TagPanel: View {
             if players.isEmpty {
                 Text("Add players on the team's Roster tab.").font(.caption).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 50, maximum: 76), spacing: 6)], spacing: 6) {
                 ForEach(players) { p in
                     Button { toggle(p.id) } label: {
                         Text("\(p.number)")

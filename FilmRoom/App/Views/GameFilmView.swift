@@ -32,7 +32,10 @@ struct GameFilmView: View {
                 Group {
                     if compact {
                         VStack(spacing: 0) {
+                            // Priority: the video keeps its full 16:9 height and
+                            // the tag panel (which scrolls) takes what is left.
                             videoColumn(game: game, currentIndex: currentIndex)
+                                .layoutPriority(1)
                             if showTagPanel && !fullScreen {
                                 Divider()
                                 tagPanel(game: game, team: team, currentIndex: currentIndex)
