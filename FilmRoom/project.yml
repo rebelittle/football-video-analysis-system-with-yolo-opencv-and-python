@@ -1,0 +1,43 @@
+# Generate the Xcode project on a Mac:
+#   brew install xcodegen
+#   cd FilmRoom && xcodegen generate && open FilmRoom.xcodeproj
+# Spec reference: https://github.com/yonaskolb/XcodeGen/blob/master/Docs/ProjectSpec.md
+name: FilmRoom
+options:
+  bundleIdPrefix: com.example.filmroom   # GUESS: change to your own reverse-DNS id before TestFlight
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+packages:
+  FilmRoomKit:
+    path: .
+targets:
+  FilmRoom:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: App
+    dependencies:
+      - package: FilmRoomKit
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Film Room
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+        UIRequiresFullScreen: false
+        # Lets Finder / the Files app see the app's Documents/FilmRoom folder,
+        # so long practice files can also be dropped in from a Mac.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
