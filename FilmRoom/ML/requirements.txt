@@ -1,0 +1,17 @@
+# Training and offline tools for Film Room player tracking. Every package
+# here has a license that allows use in a closed-source app (checked
+# 2026-12-11 on PyPI): rfdetr Apache-2.0 (Nano/Small/Medium/Large weights
+# only), trackers Apache-2.0, supervision MIT, coremltools BSD-3-Clause,
+# torch/torchvision BSD-style, opencv-python-headless Apache-2.0,
+# numpy BSD-3-Clause, Pillow MIT-CMU.
+# Do not add ultralytics (AGPL-3.0 unless you buy an Enterprise license).
+rfdetr[coreml]>=1.13,<2
+trackers>=2.7,<3
+supervision>=0.33,<1
+coremltools>=9,<10
+torch>=2.6
+torchvision>=0.21
+opencv-python-headless>=4.10
+numpy>=2
+pillow>=10
+pytest>=8

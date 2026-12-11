@@ -24,6 +24,26 @@ only as design reference. No code from it is used here.
 | Stats | Per-player totals for one game or all games, with CSV export. |
 | Storage | One local JSON file plus the video files, in the app's Documents/FilmRoom folder (visible in the Files app and Finder). |
 
+## Player tracking (v0.4, needs a Mac build and real footage to check)
+
+Tap **Track players** in the tag panel (or the **...** menu, which can also
+track every play, or track new clips as they're added). The app finds each
+player, follows them through the play, and puts their jersey number on a
+box over the video:
+
+- **Tag by tapping the video.** Pick a stat, then tap the players' boxes.
+  Players the tracker found are also listed under **On the field**.
+- **Fix numbers.** With no stat picked, tap a box to say who it is; that
+  fixes the whole play. **Fix numbers** lists every tracked player,
+  unnumbered ones first.
+- **Jersey colors.** The first time, say which jersey color is offense,
+  defense or the opponent. Saved for the team.
+
+Until our own models are trained (see [ML/README.md](ML/README.md)), the
+app uses Apple's built-in person detector and text recognizer, which were
+not made for players seen from 40+ feet up, so expect missed players and
+lots of blank numbers at first.
+
 ### Keyboard (iPad Magic Keyboard or Mac)
 
 Space play/pause · ← → one frame · Shift ← → ten frames · ↑ ↓ previous/next play · N new play · E end play · F full screen · Cmd-Z undo
@@ -48,10 +68,13 @@ FilmRoom/
   Package.swift            FilmRoomKit: models, frame math, play splitting, stat rules, JSON store, CSV
   Sources/FilmRoomKit/     Foundation only, so it builds and tests on Linux too
   Tests/FilmRoomKitTests/  Unit tests for the above
+    Tracking/              ByteTrack, tiling, jersey colors, number voting, per-play tracking files
   App/                     SwiftUI app (iPad + Mac)
     AppModel.swift         Library state and saving; the seam for logins/sync later
     Video/                 Import, frame-accurate playback, video layer
-    Views/                 Library, film room, tag panel, roster, stats
+    Tracking/              Detectors (RF-DETR Core ML, Vision), jersey readers, play analyzer
+    Views/                 Library, film room, tag panel, roster, stats, box overlay, fix-numbers sheet
+  ML/                      Python: datasets, training and Core ML export for the two models
   project.yml              XcodeGen spec for the iOS + macOS app target
 ```
 
@@ -77,8 +100,10 @@ Set your Apple ID team under Signing & Capabilities, and change the
 - v0.2.2 (commit 43fc978): film screen polish, end-of-play marks, undo,
   portrait layout. 18/18 tests; every layout check passed in landscape and
   portrait on the iPad Air 11-inch simulator.
-- v0.3 (clips: one play per clip, multi-clip import, Add clips, delete clip
-  video, library migration) needs the same check.
+- v0.3.1 (commit 9dcf376): clips. 23/23 tests, all clip checks passed on
+  the iPad Air 11-inch simulator.
+- v0.4 (player tracking) was written without a Swift compiler and has not
+  been built yet. The Python side (ML/) passes its 8 tests.
 
 ## Practice-day workflow
 
@@ -103,8 +128,6 @@ app holds the clip until you save it. See the live-feed step below.
    so the views do not change.
 3. **Auto play splitting.** Detect the snap from motion (players set, then
    everyone moves at once) and suggest marks to confirm.
-4. **Assisted tagging.** Detection and tracking on your own labeled drone
-   footage, then jersey-number reading, to suggest who made the tackle.
-   Avoid Ultralytics YOLO in a closed-source app unless licensed (AGPL-3.0);
-   Apple's Vision / Core ML with your own model avoids that.
+4. **Assisted tagging.** Started in v0.4 (player tracking). Next: find the
+   ball carrier and suggest who made the tackle.
 5. **Offense stats.** Rushing/passing/receiving from the same play tags.
