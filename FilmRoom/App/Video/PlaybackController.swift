@@ -33,7 +33,20 @@ final class PlaybackController {
     /// the range when it reaches the end.
     var loopRange: Range<Double>?
 
+    /// Play boundaries, set by the film view. The controller works out which
+    /// play is showing and only publishes a change when that play changes,
+    /// so views that care about "which play" don't redraw 60 times a second.
+    var playRanges: [Range<Double>] = [] {
+        didSet { updatePlayIndex() }
+    }
+    private(set) var currentPlayIndex: Int?
+
     var currentFrame: Int { frameRate.frame(at: currentSeconds) }
+
+    private func updatePlayIndex() {
+        let index = playRanges.firstIndex { $0.contains(currentSeconds) }
+        if index != currentPlayIndex { currentPlayIndex = index }
+    }
 
     func load(url: URL, frameRate: FrameRate, duration: Double) {
         unload()
@@ -65,14 +78,19 @@ final class PlaybackController {
         timeObserver = nil
         endObserver = nil
         player.replaceCurrentItem(with: nil)
+        currentPlayIndex = nil
     }
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, !isSeeking else { return }
-        currentSeconds = seconds
         if isPlaying, let loop = loopRange, seconds >= loop.upperBound {
+            // Wrap before publishing the new time, so the UI never sees the
+            // next play during an instant-replay loop.
             seek(to: loop.lowerBound)
+            return
         }
+        currentSeconds = seconds
+        updatePlayIndex()
     }
 
     // MARK: Transport
@@ -101,6 +119,7 @@ final class PlaybackController {
         let last = max(duration - frameRate.secondsPerFrame, 0)
         let target = min(max(seconds, 0), last)
         currentSeconds = target
+        updatePlayIndex()
         pendingSeek = target
         if !isSeeking { runPendingSeek() }
     }

@@ -2,55 +2,119 @@ import SwiftUI
 import FilmRoomKit
 
 /// The film room: play list | video + transport | tagging panel.
-/// Laid out for an iPad in landscape (and a Mac window).
+/// Laid out for an iPad Air in landscape (and a Mac window). Both side
+/// panels can be hidden, and full screen hides everything but the video
+/// and transport.
 struct GameFilmView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
     let gameID: UUID
 
     @State private var playback = PlaybackController()
-    @State private var loopCurrentPlay = true
     @State private var jogStart: Int?
+    @State private var showPlayList = true
+    @State private var showTagPanel = true
+    @State private var fullScreen = false
+    @State private var didPickDefaultLayout = false
+    @AppStorage("loopCurrentPlay") private var loopCurrentPlay = true
+    @AppStorage("autoplayOnSelect") private var autoplayOnSelect = true
 
     private var game: Game? { model.game(gameID) }
 
     var body: some View {
         if let game, let team = model.team(game.teamID) {
-            let currentIndex = PlaySplitter.index(of: playback.currentSeconds, in: game.plays)
-            HStack(spacing: 0) {
-                PlayListView(game: game, currentIndex: currentIndex, onSelect: { jump(to: $0, in: game, autoplay: true) })
-                    .frame(width: 230)
-                Divider()
-                VStack(spacing: 0) {
-                    PlayerSurface(player: playback.player)
-                        .gesture(jogGesture)
-                        .overlay(alignment: .topLeading) { overlayLabel(game: game, index: currentIndex) }
-                    TransportBar(playback: playback, game: game, currentIndex: currentIndex,
-                                 loopCurrentPlay: $loopCurrentPlay,
-                                 onNewPlay: { markSnap(game) },
-                                 onJumpPlay: { jump(to: $0, in: game, autoplay: false) })
+            let currentIndex = playback.currentPlayIndex.flatMap { game.plays.indices.contains($0) ? $0 : nil }
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    if showPlayList && !fullScreen {
+                        PlayListView(game: game, team: team, currentIndex: currentIndex,
+                                     onSelect: { select($0, in: game) })
+                            .frame(width: 230)
+                        Divider()
+                    }
+                    VStack(spacing: 0) {
+                        video(index: currentIndex)
+                        TransportBar(playback: playback, game: game, currentIndex: currentIndex,
+                                     loopCurrentPlay: $loopCurrentPlay,
+                                     autoplayOnSelect: $autoplayOnSelect,
+                                     onNewPlay: { markSnap(game) },
+                                     onEndPlay: { endPlay(game) },
+                                     onJumpPlay: { jump(to: $0, in: game, autoplay: false) })
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
+                    if showTagPanel && !fullScreen {
+                        Divider()
+                        TagPanel(gameID: game.id, team: team,
+                                 play: currentIndex.map { game.plays[$0] },
+                                 playNumber: currentIndex.map { $0 + 1 },
+                                 playback: playback)
+                            .frame(width: 320)
+                    }
                 }
-                Divider()
-                TagPanel(gameID: game.id, team: team,
-                         play: currentIndex.map { game.plays[$0] },
-                         playNumber: currentIndex.map { $0 + 1 },
-                         playback: playback)
-                    .frame(width: 330)
+                .onAppear {
+                    // Portrait iPad (about 820 pt wide): start with the play
+                    // list hidden so the video keeps a usable size.
+                    if !didPickDefaultLayout {
+                        didPickDefaultLayout = true
+                        if geo.size.width < 1000 { showPlayList = false }
+                    }
+                }
             }
             .navigationTitle(game.title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
+            .statusBarHidden(fullScreen)
             #endif
+            .toolbar { toolbarButtons }
             .task(id: gameID) {
+                model.undoManager = undoManager
                 if let url = model.videoURL(for: game) {
                     playback.load(url: url, frameRate: game.frameRate, duration: game.durationSeconds)
                 }
+                playback.playRanges = game.plays.map { $0.start..<$0.end }
             }
             .onDisappear { playback.unload() }
+            .onChange(of: game.plays.map { $0.start..<$0.end }) { _, ranges in
+                playback.playRanges = ranges
+                updateLoop(game)
+            }
             .onChange(of: currentIndex) { _, _ in updateLoop(game) }
             .onChange(of: loopCurrentPlay) { _, _ in updateLoop(game) }
         } else {
             ContentUnavailableView("Film not found", systemImage: "film")
         }
+    }
+
+    // MARK: Video
+
+    private func video(index: Int?) -> some View {
+        PlayerSurface(player: playback.player)
+            // All-22 film is 16:9; fill the column's width instead of
+            // letterboxing inside a square box.
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .background(Color.black)
+            .gesture(jogGesture)
+            .overlay(alignment: .topLeading) {
+                Text(index.map { "Play \($0 + 1)" } ?? "Between plays")
+                    .font(.caption.bold())
+                    .padding(6)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .padding(8)
+            }
+            .overlay(alignment: .topTrailing) {
+                Button(fullScreen ? "Exit full screen" : "Full screen",
+                       systemImage: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                    withAnimation { fullScreen.toggle() }
+                }
+                .labelStyle(.iconOnly)
+                .padding(8)
+                .background(.ultraThinMaterial, in: Circle())
+                .padding(8)
+                .keyboardShortcut("f", modifiers: [])
+            }
     }
 
     /// Drag sideways on the video to jog frame by frame (about 6 points per frame).
@@ -64,12 +128,26 @@ struct GameFilmView: View {
             .onEnded { _ in jogStart = nil }
     }
 
-    private func overlayLabel(game: Game, index: Int?) -> some View {
-        Text(index.map { "Play \($0 + 1)" } ?? "No play")
-            .font(.caption.bold())
-            .padding(6)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-            .padding(8)
+    @ToolbarContentBuilder
+    private var toolbarButtons: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("Undo", systemImage: "arrow.uturn.backward") { undoManager?.undo() }
+            Button("Redo", systemImage: "arrow.uturn.forward") { undoManager?.redo() }
+            Button(showPlayList ? "Hide plays" : "Show plays", systemImage: "sidebar.left") {
+                withAnimation { showPlayList.toggle() }
+            }
+            Button(showTagPanel ? "Hide tagging" : "Show tagging", systemImage: "sidebar.right") {
+                withAnimation { showTagPanel.toggle() }
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    /// Tapping a play in the list. Autoplay and loop are toggles in the
+    /// transport bar and are remembered between launches.
+    private func select(_ index: Int, in game: Game) {
+        jump(to: index, in: game, autoplay: autoplayOnSelect)
     }
 
     private func jump(to index: Int, in game: Game, autoplay: Bool) {
@@ -77,11 +155,11 @@ struct GameFilmView: View {
         let play = game.plays[index]
         playback.loopRange = loopCurrentPlay ? play.start..<play.end : nil
         playback.seek(to: play.start)
-        if autoplay { playback.play() }
+        if autoplay { playback.play() } else { playback.pause() }
     }
 
     private func updateLoop(_ game: Game) {
-        guard loopCurrentPlay, let i = PlaySplitter.index(of: playback.currentSeconds, in: game.plays) else {
+        guard loopCurrentPlay, let i = playback.currentPlayIndex, game.plays.indices.contains(i) else {
             playback.loopRange = nil
             return
         }
@@ -94,8 +172,15 @@ struct GameFilmView: View {
 
     private func markSnap(_ game: Game) {
         let t = playback.currentSeconds
-        model.updateGame(game.id) { g in
+        model.updateGame(game.id, undoName: "New Play") { g in
             PlaySplitter.markSnap(&g.plays, at: t, duration: g.durationSeconds, frameRate: g.frameRate)
+        }
+    }
+
+    private func endPlay(_ game: Game) {
+        let t = playback.currentSeconds
+        model.updateGame(game.id, undoName: "End Play") { g in
+            PlaySplitter.endPlay(&g.plays, at: t, frameRate: g.frameRate)
         }
     }
 }
@@ -103,50 +188,70 @@ struct GameFilmView: View {
 struct PlayListView: View {
     @Environment(AppModel.self) private var model
     let game: Game
+    let team: Team
     let currentIndex: Int?
     let onSelect: (Int) -> Void
+    @State private var pendingDelete: Int?
 
     var body: some View {
         List {
             if game.plays.isEmpty {
-                Text("Scrub to a snap and tap New Play (N) to start splitting.")
+                Text("Scrub to a snap and tap New Play (N) to start splitting. Tap End Play (E) after the whistle to cut out the huddle.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array(game.plays.enumerated()), id: \.element.id) { index, play in
                 Button { onSelect(index) } label: {
-                    HStack {
+                    HStack(alignment: .top) {
                         Text("\(index + 1)").font(.headline.monospacedDigit()).frame(width: 32, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(summary(play)).font(.subheadline)
-                            Text("\(String(format: "%.1f", play.duration))s · \(play.tags.count) tags")
+                            Text(summary(play)).font(.subheadline).lineLimit(2)
+                            Text("\(String(format: "%.1f", play.duration))s · \(tagCount(play))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
                 .listRowBackground(index == currentIndex ? Color.accentColor.opacity(0.2) : nil)
                 .contextMenu {
-                    Button("Merge with next") {
-                        model.updateGame(game.id) { PlaySplitter.mergeWithNext(&$0.plays, index: index) }
+                    Button("Merge with next", systemImage: "arrow.down.to.line") {
+                        model.updateGame(game.id, undoName: "Merge Plays") { PlaySplitter.mergeWithNext(&$0.plays, index: index) }
                     }
-                    Button("Delete play", role: .destructive) {
-                        model.updateGame(game.id) { g in
-                            // Deleting gives the time back to the previous play.
-                            if index > 0 { g.plays[index - 1].end = g.plays[index].end }
-                            g.plays.remove(at: index)
-                        }
-                    }
+                    Button("Delete play", systemImage: "trash", role: .destructive) { pendingDelete = index }
                 }
             }
         }
         .listStyle(.plain)
+        .confirmationDialog("Delete this play?",
+                            isPresented: Binding(get: { pendingDelete != nil },
+                                                 set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete play and its tags", role: .destructive) {
+                if let i = pendingDelete {
+                    model.updateGame(game.id, undoName: "Delete Play") { PlaySplitter.delete(&$0.plays, index: i) }
+                }
+                pendingDelete = nil
+            }
+        } message: {
+            Text("You can undo this.")
+        }
     }
 
+    private func tagCount(_ play: Play) -> String {
+        play.tags.count == 1 ? "1 tag" : "\(play.tags.count) tags"
+    }
+
+    /// Play info if entered (O/D/K, down & distance, play type), otherwise
+    /// what was tagged ("Sack #55 #90"), otherwise "Untagged".
     private func summary(_ play: Play) -> String {
         var parts: [String] = []
         if let unit = play.unit { parts.append(unit.rawValue) }
-        if let down = play.down { parts.append(play.distance.map { "\(down)&\($0)" } ?? "\(down)") }
+        if let down = play.down { parts.append(play.distance.map { "\(down)&\($0)" } ?? "\(down) down") }
         if !play.playType.isEmpty { parts.append(play.playType) }
-        return parts.isEmpty ? "Play" : parts.joined(separator: " · ")
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        let tagged: [String] = play.tags.map { tag in
+            let numbers = tag.playerIDs.compactMap { id in team.player(id).map { "#\($0.number)" } }
+            return ([tag.kind.title] + numbers).joined(separator: " ")
+        }
+        return tagged.isEmpty ? "Untagged" : tagged.joined(separator: " · ")
     }
 }
 
@@ -155,24 +260,25 @@ struct TransportBar: View {
     let game: Game
     let currentIndex: Int?
     @Binding var loopCurrentPlay: Bool
+    @Binding var autoplayOnSelect: Bool
     let onNewPlay: () -> Void
+    let onEndPlay: () -> Void
     let onJumpPlay: (Int) -> Void
 
     var body: some View {
         VStack(spacing: 8) {
-            // Scrub within the current play when there is one, which gives
-            // fine control on a long practice file; else the whole video.
-            let range = scrubRange
+            FilmTimeline(playback: playback, plays: game.plays, duration: game.durationSeconds)
+
+            // Fine scrub within the current play (or the whole film when the
+            // playhead is between plays). Tap jumps straight there.
             HStack {
                 Text(game.frameRate.timecode(playback.currentSeconds))
                     .font(.caption.monospacedDigit())
-                    .frame(width: 80, alignment: .leading)
-                Slider(value: Binding(get: { min(max(playback.currentSeconds, range.lowerBound), range.upperBound) },
-                                      set: { playback.seek(to: $0) }),
-                       in: range)
+                    .frame(width: 70, alignment: .leading)
+                ScrubBar(playback: playback, range: scrubRange)
                 Text("f \(playback.currentFrame)")
                     .font(.caption.monospacedDigit())
-                    .frame(width: 70, alignment: .trailing)
+                    .frame(width: 64, alignment: .trailing)
             }
 
             HStack(spacing: 18) {
@@ -195,7 +301,7 @@ struct TransportBar: View {
             }
             .labelStyle(.iconOnly)
 
-            HStack {
+            HStack(spacing: 10) {
                 Picker("Speed", selection: Binding(get: { playback.playbackRate }, set: { playback.playbackRate = $0 })) {
                     Text("¼x").tag(Float(0.25))
                     Text("½x").tag(Float(0.5))
@@ -203,11 +309,17 @@ struct TransportBar: View {
                     Text("2x").tag(Float(2))
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 200)
-                Toggle("Loop play", isOn: $loopCurrentPlay)
+                .frame(width: 180)
+                Toggle("Loop", isOn: $loopCurrentPlay)
+                    .toggleStyle(.button)
+                Toggle("Autoplay", isOn: $autoplayOnSelect)
                     .toggleStyle(.button)
                 Spacer()
-                Button("New play here", systemImage: "scissors", action: onNewPlay)
+                Button("End play", systemImage: "stop.circle", action: onEndPlay)
+                    .keyboardShortcut("e", modifiers: [])
+                    .buttonStyle(.bordered)
+                    .disabled(currentIndex == nil)
+                Button("New play", systemImage: "scissors", action: onNewPlay)
                     .keyboardShortcut("n", modifiers: [])
                     .buttonStyle(.borderedProminent)
             }

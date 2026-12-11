@@ -45,9 +45,14 @@ struct TagPanel: View {
     private var statPicker: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
             ForEach(StatKind.allCases, id: \.self) { k in
-                Button(k.title) {
+                Button {
                     kind = k
                     if k.isSinglePlayerOnly, selected.count > 1 { selected = Array(selected.prefix(1)) }
+                } label: {
+                    Text(k.title)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
                 .tint(kind == k ? Color.accentColor : Color.gray)
@@ -83,18 +88,20 @@ struct TagPanel: View {
     }
 
     private func saveRow(_ play: Play) -> some View {
-        let tag = kind.map { StatTag(kind: $0, playerIDs: selected, videoSeconds: playback.currentSeconds) }
-        let problem = tag.flatMap { StatLedger.validate($0) }
+        // Validate without reading the playhead, so this panel doesn't
+        // redraw every frame during playback.
+        let problem = kind.flatMap { StatLedger.validate(StatTag(kind: $0, playerIDs: selected)) }
         return HStack {
             Text(hint).font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("Save tag") {
-                guard let tag else { return }
-                model.updatePlay(gameID: gameID, playID: play.id) { $0.tags.append(tag) }
+                guard let kind else { return }
+                let tag = StatTag(kind: kind, playerIDs: selected, videoSeconds: playback.currentSeconds)
+                model.updatePlay(gameID: gameID, playID: play.id, undoName: "Tag \(kind.title)") { $0.tags.append(tag) }
                 reset()
             }
             .buttonStyle(.borderedProminent)
-            .disabled(tag == nil || problem != nil)
+            .disabled(kind == nil || problem != nil)
         }
     }
 
@@ -127,7 +134,9 @@ struct TagPanel: View {
                             .labelStyle(.iconOnly)
                     }
                     Button("Delete tag", systemImage: "trash", role: .destructive) {
-                        model.updatePlay(gameID: gameID, playID: play.id) { p in p.tags.removeAll { $0.id == tag.id } }
+                        model.updatePlay(gameID: gameID, playID: play.id, undoName: "Delete Tag") { p in
+                            p.tags.removeAll { $0.id == tag.id }
+                        }
                     }
                     .labelStyle(.iconOnly)
                 }
@@ -186,6 +195,8 @@ struct PlayInfoEditor: View {
 
     private func bind<T>(_ keyPath: WritableKeyPath<Play, T>) -> Binding<T> {
         Binding(get: { play[keyPath: keyPath] },
-                set: { value in model.updatePlay(gameID: gameID, playID: play.id) { $0[keyPath: keyPath] = value } })
+                set: { value in
+                    model.updatePlay(gameID: gameID, playID: play.id, undoName: "Play Info") { $0[keyPath: keyPath] = value }
+                })
     }
 }

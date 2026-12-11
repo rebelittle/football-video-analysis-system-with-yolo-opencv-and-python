@@ -13,8 +13,9 @@ only as design reference. No code from it is used here.
 | Area | What works |
 | --- | --- |
 | Import | From Photos (where DJI Fly saves downloads) or Files (SD card reader, USB drive, AirDrop, film from another team). Any frame rate; 59.94 and 60fps are handled exactly. |
-| Play splitting | Scrub to the snap and tap **New play here** (or press N). Each mark starts a play. Merge or delete from a play's context menu. |
-| Review | Frame-accurate seeks, 1 and 10 frame steps, drag sideways on the video to jog, ¼x / ½x / 1x / 2x, loop the current play for instant replay. |
+| Play splitting | Scrub to the snap and tap **New play** (N). After the whistle, tap **End play** (E) so replays skip the huddle. Merge or delete from a play's context menu. |
+| Review | 16:9 video with hideable side panels and full screen (F). Whole-film timeline with every play marked (tap to jump), a fine scrub bar for the current play (tap to jump), frame-accurate 1 and 10 frame steps, drag sideways on the video to jog, ¼x to 2x. **Loop** and **Autoplay** toggles control what happens when you pick a play. |
+| Undo | Undo/redo for tags, play marks, play info and roster edits (toolbar buttons or Cmd-Z). Deleting a team or film asks first and can't be undone. |
 | Tagging | Pick a stat, tap jersey numbers, Save. 1 player = solo, 2+ = assisted each. Two players on a sack = half-sack each. Tags remember the video time so you can jump back to them. |
 | Play info | Hudl-style O/D/K, down, distance, yard line, play type, result, gain/loss, notes. |
 | Stats | Per-player totals for one game or all games, with CSV export. |
@@ -22,7 +23,7 @@ only as design reference. No code from it is used here.
 
 ### Keyboard (iPad Magic Keyboard or Mac)
 
-Space play/pause · ← → one frame · Shift ← → ten frames · ↑ ↓ previous/next play · N new play here
+Space play/pause · ← → one frame · Shift ← → ten frames · ↑ ↓ previous/next play · N new play · E end play · F full screen · Cmd-Z undo
 
 ## Stat rules
 
@@ -66,14 +67,12 @@ Set your Apple ID team under Signing & Capabilities, and change the
 
 ### Verification status
 
-- **Not compiled yet.** The cloud machine this was written on could not
-  download the Swift toolchain, so neither the core package nor the app has
-  been built or tested. Expect a few compile fixes on first build in Xcode.
-- The frame math was checked separately: frame → time → frame round-trips
-  exactly for 200,000 frames (about 55 minutes) at both 60 and 59.94 fps.
-- APIs used were checked against Apple docs: zero-tolerance
-  `seek(to:toleranceBefore:toleranceAfter:)`, `PhotosPicker` with a
-  `Transferable` `FileRepresentation` movie, async `AVURLAsset.load`.
+- 2026-12-11, v0.1 (commit b9097f1): built with Xcode 27.2 and ran on the
+  iPad Air 11-inch simulator. 16/16 core tests passed; a 60fps test video
+  imported at 60.00 fps; frame steps landed on the burned-in frame number;
+  a shared sack gave 0.5 each; plays and tags survived reopening.
+- v0.2 (film screen polish, end-of-play marks, undo) was written after that
+  run and needs the same check.
 
 ## Practice-day workflow (v0.1)
 

@@ -6,7 +6,16 @@ import FilmRoomKit
 /// Home screen: teams (roster + stats) and film.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undoManager
     @State private var showNewTeam = false
+    @State private var pendingDelete: PendingDelete?
+
+    /// Deleting a team or film also deletes video files, so it can't be
+    /// undone; ask first.
+    private enum PendingDelete: Identifiable {
+        case team(UUID), game(UUID)
+        var id: UUID { switch self { case .team(let id), .game(let id): id } }
+    }
     @State private var newTeamName = ""
     @State private var showImport = false
 
@@ -22,7 +31,7 @@ struct LibraryView: View {
                         }
                     }
                     .onDelete { offsets in
-                        offsets.map { model.library.teams[$0].id }.forEach(model.deleteTeam)
+                        if let i = offsets.first { pendingDelete = .team(model.library.teams[i].id) }
                     }
                     Button("New team", systemImage: "plus") { showNewTeam = true }
                 }
@@ -44,7 +53,7 @@ struct LibraryView: View {
                         }
                     }
                     .onDelete { offsets in
-                        offsets.map { model.library.games[$0].id }.forEach(model.deleteGame)
+                        if let i = offsets.first { pendingDelete = .game(model.library.games[i].id) }
                     }
                 }
             }
@@ -65,12 +74,38 @@ struct LibraryView: View {
                 Button("Cancel", role: .cancel) { newTeamName = "" }
             }
             .sheet(isPresented: $showImport) { ImportFilmSheet() }
+            .onAppear { model.undoManager = undoManager }
+            .confirmationDialog(deleteTitle,
+                                isPresented: Binding(get: { pendingDelete != nil },
+                                                     set: { if !$0 { pendingDelete = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    switch pendingDelete {
+                    case .team(let id): model.deleteTeam(id)
+                    case .game(let id): model.deleteGame(id)
+                    case nil: break
+                    }
+                    pendingDelete = nil
+                }
+            } message: {
+                Text("This also deletes the video from this iPad and can't be undone.")
+            }
             .alert("Problem", isPresented: Binding(get: { model.lastError != nil },
                                                    set: { if !$0 { model.lastError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.lastError ?? "")
             }
+        }
+    }
+}
+
+extension LibraryView {
+    private var deleteTitle: String {
+        switch pendingDelete {
+        case .team(let id): "Delete \(model.team(id)?.name ?? "team") and all its film?"
+        case .game(let id): "Delete \(model.game(id)?.title ?? "this film")?"
+        case nil: ""
         }
     }
 }

@@ -68,6 +68,29 @@ final class PlaySplitterTests: XCTestCase {
         XCTAssertEqual(plays[0].end, 30)
         XCTAssertEqual(PlaySplitter.index(of: 31, in: plays), 1)
     }
+
+    func testEndPlayLeavesGapAndSnapFillsIt() {
+        var plays: [Play] = []
+        PlaySplitter.markSnap(&plays, at: 5, duration: 100, frameRate: r)
+        PlaySplitter.markSnap(&plays, at: 40, duration: 100, frameRate: r)
+        XCTAssertTrue(PlaySplitter.endPlay(&plays, at: 12, frameRate: r))
+        XCTAssertEqual(plays[0].end, 12)
+        XCTAssertNil(PlaySplitter.index(of: 20, in: plays))           // huddle gap
+        PlaySplitter.markSnap(&plays, at: 30, duration: 100, frameRate: r)
+        XCTAssertEqual(plays.map(\.start), [5, 30, 40])
+        XCTAssertEqual(plays[1].end, 40)
+        XCTAssertFalse(PlaySplitter.endPlay(&plays, at: 20, frameRate: r)) // in a gap
+        PlaySplitter.markSnap(&plays, at: 30, duration: 100, frameRate: r)  // same frame again
+        XCTAssertEqual(plays.count, 3)
+    }
+
+    func testDeleteKeepsGaps() {
+        var plays = [Play(start: 0, end: 10), Play(start: 10, end: 20), Play(start: 25, end: 30)]
+        PlaySplitter.delete(&plays, index: 2)
+        XCTAssertEqual(plays.last?.end, 20)        // gap before it: not absorbed
+        PlaySplitter.delete(&plays, index: 1)
+        XCTAssertEqual(plays.map(\.end), [20])    // contiguous: absorbed
+    }
 }
 
 final class StatLedgerTests: XCTestCase {

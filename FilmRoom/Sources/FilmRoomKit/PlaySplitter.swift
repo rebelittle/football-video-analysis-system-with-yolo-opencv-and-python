@@ -69,19 +69,43 @@ public enum PlaySplitter {
         return true
     }
 
-    /// Adds a play starting at `time` when the video has no plays yet or the
-    /// time is past the last play (live, between-reps use). Otherwise splits.
+    /// "New play here": starts a play at `time`.
+    /// - Inside a play: splits it there.
+    /// - In a gap (after a play was ended early), before the first play, or
+    ///   after the last: inserts a play that runs to the next play's start,
+    ///   or to the end of the video.
     public static func markSnap(_ plays: inout [Play], at time: Double, duration: Double, frameRate: FrameRate) {
         let t = frameRate.snap(time)
-        if plays.isEmpty {
-            plays.append(Play(start: t, end: duration))
-        } else if t >= plays[plays.count - 1].end {
-            plays.append(Play(start: t, end: duration))
-        } else if t < plays[0].start {
-            plays.insert(Play(start: t, end: plays[0].start), at: 0)
-        } else {
+        guard t >= 0, t < duration else { return }
+        if index(of: t, in: plays) != nil {
             split(&plays, at: t, frameRate: frameRate)
+            return
         }
+        if plays.contains(where: { $0.start == t }) { return }
+        let insertAt = plays.firstIndex { $0.start > t } ?? plays.count
+        let end = insertAt < plays.count ? plays[insertAt].start : duration
+        plays.insert(Play(start: t, end: end), at: insertAt)
+    }
+
+    /// "End play here": ends the play showing at `time` at that frame, so
+    /// replay loops skip the huddle. Returns false if `time` is not inside
+    /// a play or is its first frame.
+    @discardableResult
+    public static func endPlay(_ plays: inout [Play], at time: Double, frameRate: FrameRate) -> Bool {
+        let t = frameRate.snap(time)
+        guard let i = index(of: t, in: plays), t > plays[i].start else { return false }
+        plays[i].end = t
+        return true
+    }
+
+    /// Deletes a play. If it directly followed the previous play (no gap),
+    /// the previous play takes over its time; otherwise the time becomes a gap.
+    public static func delete(_ plays: inout [Play], index: Int) {
+        guard plays.indices.contains(index) else { return }
+        if index > 0, plays[index - 1].end == plays[index].start {
+            plays[index - 1].end = plays[index].end
+        }
+        plays.remove(at: index)
     }
 
     /// Index of the play showing at `time`, if any.
