@@ -29,11 +29,26 @@ public struct Team: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var name: String
     public var players: [Player]
+    /// Jersey colors the player tracker has been taught (for example
+    /// "Scarlet = defense, White = offense"). See Tracking/JerseyColor.swift.
+    public var kits: [JerseyKit]
 
-    public init(id: UUID = UUID(), name: String, players: [Player] = []) {
+    public init(id: UUID = UUID(), name: String, players: [Player] = [], kits: [JerseyKit] = []) {
         self.id = id
         self.name = name
         self.players = players
+        self.kits = kits
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, players, kits }
+
+    // Libraries saved before kits existed have no "kits" key.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        players = try c.decodeIfPresent([Player].self, forKey: .players) ?? []
+        kits = try c.decodeIfPresent([JerseyKit].self, forKey: .kits) ?? []
     }
 
     public var defenders: [Player] {
