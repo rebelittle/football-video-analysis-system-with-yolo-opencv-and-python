@@ -63,6 +63,13 @@ final class TrackingCenter {
     private func runNext() {
         guard current == nil, !queue.isEmpty else { return }
         let job = queue.removeFirst()
+        // Progress comes from the analysis thread; hop to the main actor.
+        // A strong capture is fine: the run ends with the play.
+        let report: @Sendable (Double) -> Void = { [center = self, id = job.playID] value in
+            Task { @MainActor in
+                if center.progress[id] != nil { center.progress[id] = value }
+            }
+        }
         let task = Task { [weak self] in
             let id = job.playID
             do {
@@ -72,11 +79,7 @@ final class TrackingCenter {
                 // and cancelling this task stops it.
                 let analyzer = PlayAnalyzer.makeDefault()
                 let result = try await analyzer.analyze(clipURL: job.clipURL, clipID: job.clipID, clipRange: job.range,
-                                                        playID: id, team: job.team) { value in
-                    Task { @MainActor [weak self] in
-                        if self?.progress[id] != nil { self?.progress[id] = value }
-                    }
-                }
+                                                        playID: id, team: job.team, progress: report)
                 self?.finish(id, result: result)
             } catch is CancellationError {
                 self?.finish(id, result: nil)

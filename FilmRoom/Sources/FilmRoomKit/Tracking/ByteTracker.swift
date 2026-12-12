@@ -131,13 +131,13 @@ public final class ByteTracker {
         }
 
         // 1. Confident detections against every confirmed or lost track.
-        let first = Assignment.solve(cost: costMatrix(pool, high), limit: settings.firstMatchLimit)
+        let first = Assignment.solve(cost: costMatrix(pool, high), columns: high.count, limit: settings.firstMatchLimit)
         for m in first.matches { apply(high[m.column], to: pool[m.row]) }
 
         // 2. Low-score detections against tracks still unmatched that were
         //    being tracked last frame (not ones already lost).
         let leftover = first.unmatchedRows.map { pool[$0] }.filter { $0.state == .tracked }
-        let second = Assignment.solve(cost: costMatrix(leftover, low), limit: settings.secondMatchLimit)
+        let second = Assignment.solve(cost: costMatrix(leftover, low), columns: low.count, limit: settings.secondMatchLimit)
         for m in second.matches { apply(low[m.column], to: leftover[m.row]) }
         for i in second.unmatchedRows where leftover[i].state != .lost {
             leftover[i].state = .lost
@@ -146,7 +146,8 @@ public final class ByteTracker {
         // 3. Tracks born last frame get one chance at the remaining
         //    confident detections; otherwise they were noise.
         let remainingHigh = first.unmatchedColumns.map { high[$0] }
-        let third = Assignment.solve(cost: costMatrix(unconfirmed, remainingHigh), limit: settings.unconfirmedMatchLimit)
+        let third = Assignment.solve(cost: costMatrix(unconfirmed, remainingHigh), columns: remainingHigh.count,
+                                     limit: settings.unconfirmedMatchLimit)
         for m in third.matches { apply(remainingHigh[m.column], to: unconfirmed[m.row]) }
         for i in third.unmatchedRows { unconfirmed[i].state = .removed }
 

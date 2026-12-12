@@ -21,9 +21,12 @@ public enum Assignment {
         }
     }
 
-    public static func solve(cost: [[Double]], limit: Double) -> Result {
+    /// `columns` is the number of detections. Pass it always: with no
+    /// tracks the matrix has no rows, so its width can't say how many
+    /// detections there are, and they must all come back unmatched.
+    public static func solve(cost: [[Double]], columns: Int? = nil, limit: Double) -> Result {
         let rows = cost.count
-        let cols = cost.first?.count ?? 0
+        let cols = cost.first?.count ?? columns ?? 0
         if rows == 0 || cols == 0 {
             return Result(matches: [], unmatchedRows: Array(0..<rows), unmatchedColumns: Array(0..<cols))
         }

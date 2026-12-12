@@ -22,6 +22,10 @@ final class AssignmentTests: XCTestCase {
         XCTAssertEqual(r.unmatchedColumns, [1, 2])
         let e = Assignment.solve(cost: [], limit: 0.8)
         XCTAssertTrue(e.matches.isEmpty)
+        // No tracks yet: every detection must come back unmatched, or no
+        // track could ever start.
+        let first = Assignment.solve(cost: [], columns: 3, limit: 0.8)
+        XCTAssertEqual(first.unmatchedColumns, [0, 1, 2])
     }
 }
 
