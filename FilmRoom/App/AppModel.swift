@@ -16,14 +16,21 @@ final class AppModel {
     /// The window's undo manager, handed over by the views. Cmd-Z on a
     /// keyboard, three-finger swipe, and the Undo buttons all go through it.
     @ObservationIgnored weak var undoManager: UndoManager?
+    /// Player tracking results and the queue that makes them. Kept out of
+    /// the library file (one JSON per play in Tracks/).
+    @ObservationIgnored private(set) var tracking: TrackingCenter
 
     init() {
+        tracking = TrackingCenter(store: nil)
         do {
             let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
                                                         appropriateFor: nil, create: true)
             let store = try LibraryStore(directory: documents.appendingPathComponent("FilmRoom", isDirectory: true))
             self.store = store
             library = try store.load()
+            tracking = TrackingCenter(store: store)
+            // Tracking for plays that were deleted, merged or re-split.
+            store.pruneTracking(keeping: Set(library.games.flatMap { $0.plays.map(\.id) }))
         } catch {
             lastError = "Could not open the film library: \(error.localizedDescription)"
         }
@@ -174,6 +181,22 @@ final class AppModel {
         }
         clearUndo()
         save()
+    }
+
+    // MARK: Player tracking
+
+    /// Queues player detection, tracking and number reading for a play.
+    func trackPlay(_ play: Play, in game: Game) {
+        guard let team = team(game.teamID) else { return }
+        tracking.analyze(play, in: game, team: team) { clip in videoURL(for: clip) }
+    }
+
+    /// Re-splits every tracked play of a team after its jersey colors change.
+    func relabelTrackedPlays(teamID: UUID) {
+        guard let team = team(teamID) else { return }
+        let ids = library.games.filter { $0.teamID == teamID }.flatMap { $0.plays.map(\.id) }
+        tracking.load(playIDs: ids)
+        tracking.refinalize(playIDs: ids.filter { tracking.results[$0] != nil }, team: team)
     }
 
     enum ImportError: LocalizedError {

@@ -35,6 +35,19 @@ struct GameFilmView: View {
     /// so a clip with no plays left can still be removed.
     @State private var pendingClipDelete: UUID?
 
+    // Player tracking.
+    @State private var draft = TagDraft()
+    @AppStorage("showTrackBoxes") private var showTrackBoxes = true
+    @AppStorage("trackNewClips") private var trackNewClips = false
+    @State private var review: TrackReview?
+
+    private struct TrackReview: Identifiable {
+        var playID: UUID
+        var playNumber: Int
+        var focusTrackID: Int?
+        var id: UUID { playID }
+    }
+
     private var game: Game? { model.game(gameID) }
 
     var body: some View {
@@ -47,7 +60,7 @@ struct GameFilmView: View {
                         VStack(spacing: 0) {
                             // Priority: the video keeps its full 16:9 height and
                             // the tag panel (which scrolls) takes what is left.
-                            videoColumn(game: game, currentIndex: currentIndex)
+                            videoColumn(game: game, team: team, currentIndex: currentIndex)
                                 .layoutPriority(1)
                             if showTagPanel && !fullScreen {
                                 Divider()
@@ -66,7 +79,7 @@ struct GameFilmView: View {
                                 Divider()
                             }
                             VStack(spacing: 0) {
-                                videoColumn(game: game, currentIndex: currentIndex)
+                                videoColumn(game: game, team: team, currentIndex: currentIndex)
                                 Spacer(minLength: 0)
                             }
                             .frame(maxWidth: .infinity)
@@ -127,6 +140,15 @@ struct GameFilmView: View {
             } message: {
                 Text("Frees space on this iPad. Any plays and tags from this clip are removed too, and this can't be undone.")
             }
+            .sheet(item: $review) { r in
+                TrackReviewSheet(gameID: game.id, playID: r.playID, playNumber: r.playNumber,
+                                 focusTrackID: r.focusTrackID,
+                                 onJump: { t in
+                                     playback.pause()
+                                     playback.seek(to: t)
+                                 })
+            }
+            .task(id: game.plays.map(\.id)) { model.tracking.load(playIDs: game.plays.map(\.id)) }
             .overlay {
                 if isAddingClips {
                     ProgressView("Adding clips…")
@@ -139,7 +161,10 @@ struct GameFilmView: View {
                 playback.playRanges = ranges
                 updateLoop(game)
             }
-            .onChange(of: currentIndex) { _, _ in updateLoop(game) }
+            .onChange(of: currentIndex) { _, _ in
+                updateLoop(game)
+                draft.reset()
+            }
             .onChange(of: loopCurrentPlay) { _, _ in updateLoop(game) }
         } else {
             ContentUnavailableView("Film not found", systemImage: "film")
@@ -148,9 +173,9 @@ struct GameFilmView: View {
 
     // MARK: Pieces
 
-    private func videoColumn(game: Game, currentIndex: Int?) -> some View {
+    private func videoColumn(game: Game, team: Team, currentIndex: Int?) -> some View {
         VStack(spacing: 0) {
-            video(index: currentIndex)
+            video(game: game, team: team, index: currentIndex)
             TransportBar(playback: playback, game: game, currentIndex: currentIndex,
                          loopCurrentPlay: $loopCurrentPlay,
                          autoplayOnSelect: $autoplayOnSelect,
@@ -161,14 +186,23 @@ struct GameFilmView: View {
     }
 
     private func tagPanel(game: Game, team: Team, currentIndex: Int?) -> some View {
-        TagPanel(gameID: game.id, team: team,
-                 play: currentIndex.map { game.plays[$0] },
-                 playNumber: currentIndex.map { $0 + 1 },
-                 playback: playback)
+        let play = currentIndex.map { game.plays[$0] }
+        return TagPanel(gameID: game.id, team: team,
+                        play: play,
+                        playNumber: currentIndex.map { $0 + 1 },
+                        playback: playback,
+                        draft: draft,
+                        tracking: play.flatMap { model.tracking.results[$0.id] },
+                        isTracking: play.map { model.tracking.isQueued($0.id) } ?? false,
+                        onTrack: { if let play { model.trackPlay(play, in: game) } },
+                        onReviewTracks: {
+                            if let play, let i = currentIndex { review = TrackReview(playID: play.id, playNumber: i + 1) }
+                        })
     }
 
-    private func video(index: Int?) -> some View {
-        PlayerSurface(player: playback.player)
+    private func video(game: Game, team: Team, index: Int?) -> some View {
+        let play = index.map { game.plays[$0] }
+        return PlayerSurface(player: playback.player)
             // All-22 film is 16:9; fill the column's width instead of
             // letterboxing inside a square box.
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
@@ -176,6 +210,25 @@ struct GameFilmView: View {
             // ignoresSafeAreaEdges: [] keeps the black from bleeding up
             // under the navigation bar and hiding the title.
             .background(Color.black, ignoresSafeAreaEdges: [])
+            // Before the jog gesture, so a tap picks a player and a
+            // sideways drag still jogs.
+            .overlay {
+                if showTrackBoxes, let play, let tracking = model.tracking.results[play.id] {
+                    TrackOverlay(tracking: tracking, game: game, team: team,
+                                 preferredSide: play.unit.flatMap(PlayerSide.init(unit:)),
+                                 playback: playback, highlighted: Set(draft.selected),
+                                 onTapTrack: { id in tapTrack(id, play: play, tracking: tracking, team: team, index: index) })
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let play, let p = model.tracking.progress[play.id] {
+                    ProgressView(value: p) { Text("Tracking players").font(.caption2.bold()) }
+                        .frame(width: 140)
+                        .padding(6)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                        .padding(8)
+                }
+            }
             .gesture(jogGesture)
             .overlay(alignment: .topLeading) {
                 Text(index.map { "Play \($0 + 1)" } ?? "Between plays")
@@ -223,6 +276,21 @@ struct GameFilmView: View {
             Menu("More", systemImage: "ellipsis.circle") {
                 Button("Add clips from Files", systemImage: "folder") { showClipFiles = true }
                 Toggle("Each new clip is one play", isOn: $onePlayPerClip)
+                Divider()
+                Button("Track players in this play", systemImage: "person.crop.rectangle.stack") {
+                    if let game, let i = playback.currentPlayIndex, game.plays.indices.contains(i) {
+                        model.trackPlay(game.plays[i], in: game)
+                    }
+                }
+                Button("Track every untracked play", systemImage: "rectangle.stack.badge.person.crop") {
+                    if let game {
+                        for play in game.plays where model.tracking.results[play.id] == nil {
+                            model.trackPlay(play, in: game)
+                        }
+                    }
+                }
+                Toggle("Track new clips automatically", isOn: $trackNewClips)
+                Toggle("Show player boxes", isOn: $showTrackBoxes)
                 Divider()
                 Button("Delete clip at playhead", systemImage: "film.stack", role: .destructive) {
                     if let game, let i = game.clipIndex(at: playback.currentSeconds) {
@@ -279,8 +347,11 @@ struct GameFilmView: View {
             let playsBefore = model.game(gameID)?.plays.count ?? 0
             let failed = try await model.importClips(videos, into: gameID, onePlayPerClip: onePlayPerClip)
             if failed > 0 { model.lastError = "\(failed) clip(s) couldn't be imported." }
-            if let count = model.game(gameID)?.plays.count, count > playsBefore {
+            if let game = model.game(gameID), game.plays.count > playsBefore {
                 pendingJumpToPlay = playsBefore
+                if trackNewClips {
+                    for play in game.plays[playsBefore...] { model.trackPlay(play, in: game) }
+                }
             }
         } catch {
             model.lastError = "Adding clips failed: \(error.localizedDescription)"
@@ -311,6 +382,19 @@ struct GameFilmView: View {
         // another play by scrubbing, jogging or the list.
         let play = game.plays[i]
         playback.loopRange = play.start..<play.end
+    }
+
+    /// A tap on a player's box: with a stat picked, add that player to the
+    /// tag; otherwise open "who is this?" to fix the number.
+    private func tapTrack(_ id: Int, play: Play, tracking: PlayTracking, team: Team, index: Int?) {
+        guard let track = tracking.track(id) else { return }
+        let side = play.unit.flatMap(PlayerSide.init(unit:))
+        if draft.kind != nil, let player = tracking.player(for: track, in: team, preferredSide: side) {
+            draft.toggle(player.id)
+        } else if let index {
+            playback.pause()
+            review = TrackReview(playID: play.id, playNumber: index + 1, focusTrackID: id)
+        }
     }
 
     private func markSnap(_ game: Game) {

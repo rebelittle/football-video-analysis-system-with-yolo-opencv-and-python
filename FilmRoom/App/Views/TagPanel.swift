@@ -12,10 +12,18 @@ struct TagPanel: View {
     let play: Play?
     let playNumber: Int?
     let playback: PlaybackController
+    /// Shared with the video, so tapping a tracked player's box adds them.
+    let draft: TagDraft
+    /// Player tracking for this play, when it has been run.
+    let tracking: PlayTracking?
+    let isTracking: Bool
+    let onTrack: () -> Void
+    let onReviewTracks: () -> Void
 
-    @State private var kind: StatKind?
-    @State private var selected: [UUID] = []
     @State private var showAllPlayers = false
+
+    private var kind: StatKind? { draft.kind }
+    private var selected: [UUID] { draft.selected }
 
     var body: some View {
         if let play, let playNumber {
@@ -23,6 +31,7 @@ struct TagPanel: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Play \(playNumber)").font(.title3.bold())
                     statPicker
+                    trackedPlayers(play)
                     playerGrid
                     saveRow(play)
                     Divider()
@@ -48,8 +57,8 @@ struct TagPanel: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 64, maximum: 110), spacing: 8)], spacing: 8) {
             ForEach(StatKind.allCases, id: \.self) { k in
                 Button {
-                    kind = k
-                    if k.isSinglePlayerOnly, selected.count > 1 { selected = Array(selected.prefix(1)) }
+                    draft.kind = k
+                    if k.isSinglePlayerOnly, selected.count > 1 { draft.selected = Array(selected.prefix(1)) }
                 } label: {
                     Text(k.title)
                         .lineLimit(1)
@@ -147,19 +156,51 @@ struct TagPanel: View {
         }
     }
 
-    private func toggle(_ id: UUID) {
-        if let i = selected.firstIndex(of: id) {
-            selected.remove(at: i)
-        } else if kind?.isSinglePlayerOnly == true {
-            selected = [id]
-        } else {
-            selected.append(id)
-        }
-    }
+    private func toggle(_ id: UUID) { draft.toggle(id) }
 
-    private func reset() {
-        kind = nil
-        selected = []
+    private func reset() { draft.reset() }
+
+    /// Players the tracker found on this play, first in line for tagging.
+    @ViewBuilder
+    private func trackedPlayers(_ play: Play) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("On the field").font(.headline)
+                Spacer()
+                if isTracking {
+                    ProgressView().controlSize(.small)
+                } else if tracking == nil {
+                    Button("Track players", systemImage: "person.crop.rectangle.stack", action: onTrack)
+                        .font(.caption)
+                } else {
+                    Button("Fix numbers", systemImage: "pencil", action: onReviewTracks)
+                        .font(.caption)
+                }
+            }
+            if let tracking {
+                let side = play.unit.flatMap(PlayerSide.init(unit:))
+                let found = tracking.players(in: team, preferredSide: side)
+                if found.isEmpty {
+                    Text("No numbers read yet. Tap Fix numbers, or tap a box on the video.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 50, maximum: 76), spacing: 6)], spacing: 6) {
+                        ForEach(found) { p in
+                            Button { toggle(p.id) } label: {
+                                Text("\(p.number)")
+                                    .font(.headline.monospacedDigit())
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(selected.contains(p.id) ? Color.accentColor : Color.secondary)
+                            .accessibilityLabel(p.label)
+                        }
+                    }
+                    Text("Pick a stat, then tap players here or their boxes on the video.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 

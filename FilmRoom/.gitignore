@@ -3,3 +3,12 @@
 App/Info.plist
 DerivedData/
 .swiftpm/
+# Player tracking: trained models are large; keep them out of git and copy
+# them into App/Models/ on the Mac that builds the app.
+App/Models/*.mlpackage
+ML/runs/
+ML/dataset/
+ML/crops/
+__pycache__/
+.pytest_cache/
+.venv/
