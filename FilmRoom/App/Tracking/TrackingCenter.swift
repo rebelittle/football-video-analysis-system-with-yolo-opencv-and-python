@@ -25,6 +25,7 @@ final class TrackingCenter {
         var clipID: UUID
         var range: Range<Double>
         var team: Team
+        var cameraView: CameraView
     }
 
     init(store: LibraryStore?) { self.store = store }
@@ -49,7 +50,8 @@ final class TrackingCenter {
         let lower = max(play.start - clipStart, 0)
         let upper = min(play.end - clipStart, clip.durationSeconds)
         guard upper > lower else { return }
-        queue.append(Job(playID: play.id, clipURL: url, clipID: clip.id, range: lower..<upper, team: team))
+        queue.append(Job(playID: play.id, clipURL: url, clipID: clip.id, range: lower..<upper, team: team,
+                         cameraView: game.cameraView))
         progress[play.id] = 0
         runNext()
     }
@@ -77,7 +79,7 @@ final class TrackingCenter {
                 // second and nothing is shared between runs. analyze() is
                 // nonisolated, so the frame loop runs off the main thread,
                 // and cancelling this task stops it.
-                let analyzer = PlayAnalyzer.makeDefault()
+                let analyzer = PlayAnalyzer.makeDefault(view: job.cameraView)
                 let result = try await analyzer.analyze(clipURL: job.clipURL, clipID: job.clipID, clipRange: job.range,
                                                         playID: id, team: job.team, progress: report)
                 self?.finish(id, result: result)

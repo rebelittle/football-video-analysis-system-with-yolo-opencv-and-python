@@ -38,6 +38,11 @@ box over the video:
   unnumbered ones first.
 - **Jersey colors.** The first time, say which jersey color is offense,
   defense or the opponent. Saved for the team.
+- **Camera view.** Each practice or game is **All-22** (drone behind the
+  QB, whole field) or **Sideline** (high sideline view). Tracking is tuned
+  for each; pick it when importing, or change it in a play's tracking
+  sheet and track again. The tuning is a starting point until it's
+  checked on real film; see "Tracking modes" in [ML/README.md](ML/README.md).
 
 Until our own models are trained (see [ML/README.md](ML/README.md)), the
 app uses Apple's built-in person detector and text recognizer, which were

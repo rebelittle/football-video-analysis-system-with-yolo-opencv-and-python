@@ -86,6 +86,26 @@ struct KalmanBoxFilter: Hashable, Sendable {
         height.update(measurement: box.height, noise: r)
     }
 
+    /// Moves the filter with the camera (BoT-SORT's camera motion
+    /// compensation): position follows the pan and zoom, velocity and box
+    /// size scale with the zoom, and the uncertainties scale with them.
+    /// The aspect ratio is unchanged by a zoom.
+    mutating func apply(_ m: CameraMotion) {
+        let s = m.scale
+        func scaleAxis(_ a: inout Axis) {
+            a.position *= s
+            a.velocity *= s
+            a.p00 *= s * s
+            a.p01 *= s * s
+            a.p11 *= s * s
+        }
+        scaleAxis(&cx)
+        scaleAxis(&cy)
+        scaleAxis(&height)
+        cx.position += m.tx
+        cy.position += m.ty
+    }
+
     /// ByteTrack zeroes the height velocity of tracks that are not
     /// currently matched before predicting them.
     mutating func stopHeightChange() { height.velocity = 0 }

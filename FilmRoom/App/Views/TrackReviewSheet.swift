@@ -71,13 +71,19 @@ struct TrackReviewSheet: View {
             LabeledContent("Tracked", value: "\(active.count)")
             LabeledContent("Numbered", value: "\(numbered)")
             LabeledContent("Model", value: tracking.detector)
+            LabeledContent("Tracked as", value: (tracking.cameraView ?? .allTwentyTwo).title)
+            Picker("Camera view", selection: Binding(
+                get: { game.cameraView },
+                set: { view in model.updateGame(game.id, undoName: "Camera View") { $0.cameraView = view } })) {
+                ForEach(CameraView.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
             if let p = model.tracking.progress[playID] {
                 ProgressView("Re-running…", value: p)
             } else {
                 Button("Track this play again", systemImage: "arrow.clockwise") { model.trackPlay(play, in: game) }
             }
         } footer: {
-            Text("Tracking a play again starts it fresh, including numbers you set, so fix numbers after the last run.")
+            Text("Camera view sets how tracking is tuned for this whole practice or game. After changing it, track the play again. Tracking a play again starts it fresh, including numbers you set, so fix numbers after the last run.")
         }
     }
 

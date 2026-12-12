@@ -78,9 +78,13 @@ public struct PlayerDetection: Hashable, Sendable {
     public var box: BoxRect
     /// Detector confidence, 0...1.
     public var score: Double
+    /// Torso color, when the caller sampled it (for the tracker's color
+    /// check); nil = unknown, never blocks a match.
+    public var color: LabColor?
 
-    public init(box: BoxRect, score: Double) {
+    public init(box: BoxRect, score: Double, color: LabColor? = nil) {
         self.box = box
         self.score = score
+        self.color = color
     }
 }

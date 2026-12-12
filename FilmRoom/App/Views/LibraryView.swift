@@ -124,6 +124,7 @@ struct ImportFilmSheet: View {
     @State private var isImporting = false
     @State private var errorText: String?
     @AppStorage("onePlayPerClip") private var onePlayPerClip = true
+    @AppStorage("lastCameraView") private var cameraView: CameraView = .allTwentyTwo
 
     var body: some View {
         NavigationStack {
@@ -133,6 +134,14 @@ struct ImportFilmSheet: View {
                 }
                 TextField("Title (e.g. Tue practice, team period)", text: $title)
                 TextField("Opponent (optional)", text: $opponent)
+
+                Section {
+                    Picker("Camera view", selection: $cameraView) {
+                        ForEach(CameraView.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } footer: {
+                    Text(cameraView.summary + " Player tracking is tuned for it; you can change it later from a play's tracking sheet.")
+                }
 
                 Section {
                     Toggle("Each clip is one play", isOn: $onePlayPerClip)
@@ -181,7 +190,7 @@ struct ImportFilmSheet: View {
         do {
             let videos = try await load()
             guard !videos.isEmpty else { return }
-            let gameID = model.createGame(teamID: teamID, title: title, opponent: opponent)
+            let gameID = model.createGame(teamID: teamID, title: title, opponent: opponent, cameraView: cameraView)
             do {
                 let failed = try await model.importClips(videos, into: gameID, onePlayPerClip: onePlayPerClip)
                 if failed > 0 { model.lastError = "\(failed) clip(s) couldn't be imported." }

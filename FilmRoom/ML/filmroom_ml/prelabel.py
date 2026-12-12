@@ -21,6 +21,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import modes
 from .detector import Detector, TiledRFDETR
 from .video import frames
 
@@ -62,8 +63,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out", default="dataset")
     p.add_argument("--weights", help="our trained checkpoint; default COCO-pretrained people")
     p.add_argument("--variant", default="nano")
+    p.add_argument("--mode", choices=modes.MODES, default="all22",
+                   help="camera view, sets frame scale and tile overlap like the app")
     a = p.parse_args(argv)
-    counts = prelabel(a.clips, TiledRFDETR(weights=a.weights, variant=a.variant), a.out, a.every)
+    m = modes.get(a.mode)
+    detector = TiledRFDETR(weights=a.weights, variant=a.variant, frame_scale=m.frame_scale, overlap=m.overlap)
+    counts = prelabel(a.clips, detector, a.out, a.every)
     print(f"Saved {counts['train']} train and {counts['valid']} valid frames to {a.out}")
 
 
