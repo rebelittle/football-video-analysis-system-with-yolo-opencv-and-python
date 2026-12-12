@@ -102,8 +102,9 @@ Set your Apple ID team under Signing & Capabilities, and change the
   portrait on the iPad Air 11-inch simulator.
 - v0.3.1 (commit 9dcf376): clips. 23/23 tests, all clip checks passed on
   the iPad Air 11-inch simulator.
-- v0.4 (player tracking) was written without a Swift compiler and has not
-  been built yet. The Python side (ML/) passes its 8 tests.
+- v0.4 (player tracking, commit 0b4678e): 46/46 core tests and a clean
+  iPad simulator build (Xcode 27.2). The Python side (ML/) passes its 8
+  tests. Not yet run on real drone footage or a physical iPad.
 
 ## Practice-day workflow
 
