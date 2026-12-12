@@ -12,7 +12,7 @@ back to Apple's built-in detectors.
 | --- | --- | --- |
 | 1. Decode the play | `App/Tracking/PlayAnalyzer.swift` | The play's clip is read at 30 analysed frames per second (every second frame of 60fps). |
 | 2. Find players | `App/Tracking/PlayerDetectors.swift` | Frame shrunk by `frame_scale`, cut into overlapping tiles, each tile run through our RF-DETR model, boxes merged (`Tiling.swift`). Until that model exists: Vision's built-in human detector. |
-| 3. Follow each player | `Sources/FilmRoomKit/Tracking/ByteTracker.swift` | ByteTrack in Swift. Low-confidence boxes (a player half hidden in a pile) still keep a track alive, and a player hidden for up to 1 second comes back with the same ID. Boxes are grown 1.3x before matching because drone players are small and fast. |
+| 3. Follow each player | `Sources/FilmRoomKit/Tracking/ByteTracker.swift` | ByteTrack in Swift, tuned per camera view (see Tracking modes below). Low-confidence boxes (a player half hidden in a pile) still keep a track alive, and a hidden player comes back with the same ID. Boxes are grown before matching (C-BIoU) because players are small and fast; sideline film also follows the camera's pan and zoom; an offense and a defense player who cross can't swap IDs (jersey color check). |
 | 4. Jersey color | `JerseyColor.swift` | Torso color sampled every few frames, compared in Lab. Saved team colors (for example scarlet = defense, white = offense) split tracks into units; with none saved, k-means splits them in two and the coach names each group once. |
 | 5. Jersey number | `App/Tracking/JerseyReaders.swift`, `JerseyNumbers.swift` | Torso crops read every few frames by our classifier (or Apple's text recognizer until it's trained). Every read is a vote; a track only gets a number with enough votes and a clear lead, and two same-color players on the field at once never share a number. Only roster numbers for that jersey color count. |
 | 6. Coach fixes | `App/Views/TrackReviewSheet.swift` | Tap a box with no stat picked: "who is this?" with the roster numbers. One fix covers the whole play. |
@@ -27,7 +27,7 @@ next to the library, and removed when the play is gone.
 cd FilmRoom/ML
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # 8 tests, about 30 seconds on CPU
+python -m pytest            # 12 tests, about 30 seconds on CPU
 ```
 
 ## Spring practice plan
@@ -57,6 +57,35 @@ python -m pytest            # 8 tests, about 30 seconds on CPU
 6. Repeat 2 to 5 as the season goes; every correction made in the app is a
    future label.
 
+## Tracking modes (camera views)
+
+Each practice or game has a **camera view**, picked when importing film
+and changeable from a play's tracking sheet. Tracking is tuned
+differently for each. The values live in
+`Sources/FilmRoomKit/Tracking/TrackingProfile.swift`; the Python tools take
+the same values with `--mode all22` or `--mode sideline`
+(`filmroom_ml/modes.py`, and a test keeps the two in step).
+
+**None of these values has been checked on real film yet.** "Source"
+means the value or method comes from the paper or library named; "Reasoned"
+means it is a starting guess from the camera geometry, to be tuned.
+
+| Setting | All-22 (drone behind QB) | Sideline (high) | Basis |
+| --- | --- | --- | --- |
+| Score thresholds (high / low / new track) | 0.5 / 0.1 / 0.6 | 0.5 / 0.1 / 0.6 | Source: ByteTrack defaults (Zhang et al., ECCV 2022). |
+| Matching buffer, first / second pass | 0.3 / 0.5 (box 1.6x / 2x) | 0.2 / 0.4 | All-22: Source, the defaults of Roboflow trackers' `CBIoUTracker` for C-BIoU (Yang et al., WACV 2023). The paper grid-searches these per dataset and does not publish them. Sideline: Reasoned, smaller because players cross in depth; inside the ranges trackers documents (0.1-0.7 / 0.2-1.0). |
+| Keep a hidden player for | 1.0 s | 1.5 s | All-22: Source, ByteTrack's 30 frames at 30fps. Sideline: Reasoned; Deep-EIoU (Huang et al., WACVW 2024) keeps sports tracks 60 frames at SportsMOT's 25fps (2.4 s) because occlusion is heavier, but it also has an appearance model; we only have jersey color, so 1.5 s. |
+| Jersey color check | on, 35 delta E | on, 35 delta E | Reasoned. Different jersey colors are usually 30+ apart in Lab; same jersey in sun and shade much less. Too strict = a player in shadow loses his ID; too loose = no protection. |
+| Camera motion compensation | off | on | Sideline: Source for the method (BoT-SORT, Aharon et al., 2022, moves tracks with the camera before matching); in the app it is Vision's homographic image registration on a 480 px wide copy of each frame. All-22: Reasoned, a hovering drone holds still. Turn it on if the drone drifts or pans. |
+| Frame scale before tiling (trained model only) | 0.8 (9 tiles of 384x672) | 0.6 (4 tiles) | Reasoned. With the Mini 5 Pro (84 degree lens) about 30 yd behind the line, the earlier framing estimate was about 12 px per foot at the line at 1080p, so roughly 8 px per foot for a safety 15 yd deeper: a 6 ft player about 40 to 50 px tall. 0.6 would make him about 24 to 30 px, small for the detector. Sideline players are bigger. Drop All-22 to 0.6 if tracking a play is too slow on the iPad. |
+| Tile overlap | 0.15 | 0.25 | Reasoned: bigger sideline players are cut by tile edges more often. |
+| Frames analysed | 30 per second | 30 per second | Unchanged (every second frame of 60fps). |
+
+What to measure in spring to tune them, per view: ID switches per play
+(the review sheet's track list, players with two numbers), players never
+found (especially deep safeties in All-22), and seconds to track one play
+on the iPad. Change one value at a time.
+
 ## Tuning knobs
 
 - `--tile` and `--frame-scale` (export): smaller scale means fewer tiles and
@@ -64,8 +93,9 @@ python -m pytest            # 8 tests, about 30 seconds on CPU
   (4 tiles per 1080p frame) and check far-side defenders on the iPad.
 - `PlayAnalyzer.Settings` (Swift): analysed fps, how often numbers are read,
   minimum box height for reading.
-- `ByteTrackSettings` (Swift): score thresholds, how long a hidden player is
-  remembered, the box growth for matching.
+- `TrackingProfile` (Swift): everything per camera view, including the
+  `ByteTrackSettings` (score thresholds, how long a hidden player is
+  remembered, matching buffers, color check).
 - `NumberAssigner` (Swift): how much evidence a number needs.
 
 ## What was checked, and what wasn't

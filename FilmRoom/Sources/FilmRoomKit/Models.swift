@@ -199,9 +199,13 @@ public struct Game: Codable, Identifiable, Hashable, Sendable {
     public var frameRate: FrameRate
     public var clips: [Clip]
     public var plays: [Play]
+    /// Where the film was shot from; picks the tracking tuning. Older
+    /// libraries have none and load as All-22 (the drone at practice).
+    public var cameraView: CameraView
 
     public init(id: UUID = UUID(), teamID: UUID, title: String, opponent: String = "",
-                date: Date = Date(), frameRate: FrameRate = .fps60, clips: [Clip] = [], plays: [Play] = []) {
+                date: Date = Date(), frameRate: FrameRate = .fps60, clips: [Clip] = [], plays: [Play] = [],
+                cameraView: CameraView = .allTwentyTwo) {
         self.id = id
         self.teamID = teamID
         self.title = title
@@ -210,6 +214,7 @@ public struct Game: Codable, Identifiable, Hashable, Sendable {
         self.frameRate = frameRate
         self.clips = clips
         self.plays = plays
+        self.cameraView = cameraView
     }
 
     /// Start of each clip on the combined timeline.
@@ -278,7 +283,7 @@ public struct Game: Codable, Identifiable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, teamID, title, opponent, date, frameRate, clips, plays
+        case id, teamID, title, opponent, date, frameRate, clips, plays, cameraView
     }
 
     public init(from decoder: Decoder) throws {
@@ -290,6 +295,7 @@ public struct Game: Codable, Identifiable, Hashable, Sendable {
         date = try c.decode(Date.self, forKey: .date)
         frameRate = try c.decode(FrameRate.self, forKey: .frameRate)
         plays = try c.decodeIfPresent([Play].self, forKey: .plays) ?? []
+        cameraView = try c.decodeIfPresent(CameraView.self, forKey: .cameraView) ?? .allTwentyTwo
         if let clips = try c.decodeIfPresent([Clip].self, forKey: .clips) {
             self.clips = clips
         } else {
@@ -311,6 +317,7 @@ public struct Game: Codable, Identifiable, Hashable, Sendable {
         try c.encode(frameRate, forKey: .frameRate)
         try c.encode(clips, forKey: .clips)
         try c.encode(plays, forKey: .plays)
+        try c.encode(cameraView, forKey: .cameraView)
     }
 }
 

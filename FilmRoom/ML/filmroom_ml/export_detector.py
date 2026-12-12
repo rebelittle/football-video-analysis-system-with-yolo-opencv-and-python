@@ -10,6 +10,9 @@ metadata the app reads:
   (default: every class, right for a one-class model).
 - ``filmroom.frame_scale``: how much the app shrinks a frame before
   cutting tiles. With a 384x672 tile and 0.6, a 1080p frame is 4 tiles.
+  The app's camera-view modes override it (All-22 0.8 = 9 tiles,
+  sideline 0.6 = 4 tiles; see TrackingProfile.swift), so this is only the
+  fallback for a mode that doesn't set one.
 
 The tile must be divisible by 32 (patch size 16 x 2 windows for
 Nano/Small). The app finds the input size and the box/logit outputs from

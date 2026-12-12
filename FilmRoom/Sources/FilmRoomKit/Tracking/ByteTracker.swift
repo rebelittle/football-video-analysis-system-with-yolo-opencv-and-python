@@ -1,8 +1,9 @@
 import Foundation
 
 /// Settings for `ByteTracker`. Defaults are ByteTrack's own
-/// (track_thresh 0.5, match_thresh 0.8, track_buffer 30), except
-/// `associationScale`, explained below.
+/// (track_thresh 0.5, match_thresh 0.8, track_buffer 30), except the
+/// matching buffers and the color check, explained below. The tuned
+/// per-camera values live in `TrackingProfile`.
 public struct ByteTrackSettings: Hashable, Sendable {
     /// Detections at or above this start the first (confident) match.
     public var highScore: Double = 0.5
@@ -20,14 +21,29 @@ public struct ByteTrackSettings: Hashable, Sendable {
     /// 30 frames at 30fps). A player hidden in a pile for up to this long
     /// keeps the same track and jersey number.
     public var lostTrackSeconds: Double = 1.0
-    /// Boxes are grown by this factor around their centers before IoU is
-    /// measured. Players seen from a drone are small and fast, so at 30fps a
-    /// cutting player's box can move past its own width between frames and
-    /// plain IoU drops to 0. Growing the matching boxes ("buffered IoU",
-    /// Yang et al., WACV 2023) keeps those matches. 1 = plain ByteTrack.
-    public var associationScale: Double = 1.3
+    /// Buffered IoU ("C-BIoU", Yang et al., WACV 2023): before IoU is
+    /// measured, each box grows by this fraction of its width and height on
+    /// every side (0.3 = 1.6x as wide). Players seen from a drone are small
+    /// and fast, so at 30fps a cutting player's box can move past its own
+    /// width between frames and plain IoU drops to 0. The paper matches
+    /// first with a small buffer, then retries what's left with a bigger
+    /// one; `firstBuffer` is used for the confident pass and for new
+    /// tracks, `secondBuffer` for the low-score pass. 0 = plain ByteTrack.
+    /// The defaults (0.15, i.e. 1.3x) are what earlier versions used.
+    public var firstBuffer: Double = 0.15
+    public var secondBuffer: Double = 0.15
+    /// When set, a track and a detection whose torso colors (CIE76 delta E)
+    /// are further apart than this never match, so an offense and a
+    /// defense player who pass close to each other keep their own IDs.
+    /// Only used when both have a color (the caller samples detections;
+    /// small boxes are skipped). Different jersey colors are usually 30 or
+    /// more apart; the same jersey in sun and shade much less. nil = off.
+    public var maxColorDistance: Double?
 
     public init() {}
+
+    /// Box growth factor for a buffer (1 + 2b).
+    static func growth(_ buffer: Double) -> Double { 1 + 2 * max(buffer, 0) }
 }
 
 /// One tracked player on one analysed frame.
@@ -60,13 +76,16 @@ public final class ByteTracker {
         var lastBox: BoxRect
         var startFrame: Int
         var lastFrame: Int
+        /// Running torso color (nil until a sampled detection is matched).
+        var color: LabColor?
 
-        init(box: BoxRect, score: Double, frame: Int) {
+        init(box: BoxRect, score: Double, frame: Int, color: LabColor?) {
             filter = KalmanBoxFilter(box: box)
             self.score = score
             lastBox = box
             startFrame = frame
             lastFrame = frame
+            self.color = color
         }
 
         var box: BoxRect { filter.box }
@@ -94,14 +113,20 @@ public final class ByteTracker {
         }
     }
 
-    private func costMatrix(_ tracks: [Track], _ dets: [PlayerDetection]) -> [[Double]] {
-        let s = settings.associationScale
+    private func costMatrix(_ tracks: [Track], _ dets: [PlayerDetection], buffer: Double) -> [[Double]] {
+        let s = ByteTrackSettings.growth(buffer)
         func grow(_ b: BoxRect) -> BoxRect {
             BoxRect(centerX: b.centerX, centerY: b.centerY, width: b.width * s, height: b.height * s)
         }
+        let maxColor = settings.maxColorDistance
         return tracks.map { t in
             let tb = grow(t.box)
-            return dets.map { 1 - tb.iou(grow($0.box)) }
+            return dets.map { d -> Double in
+                if let maxColor, let a = t.color, let b = d.color, a.distance(to: b) > maxColor {
+                    return 2   // above every match limit: never paired
+                }
+                return 1 - tb.iou(grow(d.box))
+            }
         }
     }
 
@@ -111,12 +136,25 @@ public final class ByteTracker {
         track.lastBox = det.box
         track.lastFrame = frame
         track.state = .tracked
+        if let c = det.color {
+            // Slow running average: one frame where the torso sample hits
+            // another player barely moves it.
+            if let old = track.color {
+                track.color = LabColor(l: old.l * 0.8 + c.l * 0.2, a: old.a * 0.8 + c.a * 0.2,
+                                       b: old.b * 0.8 + c.b * 0.2)
+            } else {
+                track.color = c
+            }
+        }
         activate(track)
     }
 
     /// Runs one frame. Returns the confirmed, currently visible tracks.
+    /// `cameraMotion` is how the camera moved since the previous analysed
+    /// frame (nil = held still); every track is moved with it before
+    /// matching, as BoT-SORT does.
     @discardableResult
-    public func update(_ detections: [PlayerDetection]) -> [TrackedBox] {
+    public func update(_ detections: [PlayerDetection], cameraMotion: CameraMotion? = nil) -> [TrackedBox] {
         frame += 1
         let high = detections.filter { $0.score >= settings.highScore }
         let low = detections.filter { $0.score > settings.lowScore && $0.score < settings.highScore }
@@ -129,15 +167,18 @@ public final class ByteTracker {
             if t.state != .tracked { t.filter.stopHeightChange() }
             t.filter.predict()
         }
+        if let m = cameraMotion, m != .identity {
+            for t in pool + unconfirmed { t.filter.apply(m) }
+        }
 
         // 1. Confident detections against every confirmed or lost track.
-        let first = Assignment.solve(cost: costMatrix(pool, high), columns: high.count, limit: settings.firstMatchLimit)
+        let first = Assignment.solve(cost: costMatrix(pool, high, buffer: settings.firstBuffer), columns: high.count, limit: settings.firstMatchLimit)
         for m in first.matches { apply(high[m.column], to: pool[m.row]) }
 
         // 2. Low-score detections against tracks still unmatched that were
         //    being tracked last frame (not ones already lost).
         let leftover = first.unmatchedRows.map { pool[$0] }.filter { $0.state == .tracked }
-        let second = Assignment.solve(cost: costMatrix(leftover, low), columns: low.count, limit: settings.secondMatchLimit)
+        let second = Assignment.solve(cost: costMatrix(leftover, low, buffer: settings.secondBuffer), columns: low.count, limit: settings.secondMatchLimit)
         for m in second.matches { apply(low[m.column], to: leftover[m.row]) }
         for i in second.unmatchedRows where leftover[i].state != .lost {
             leftover[i].state = .lost
@@ -146,7 +187,7 @@ public final class ByteTracker {
         // 3. Tracks born last frame get one chance at the remaining
         //    confident detections; otherwise they were noise.
         let remainingHigh = first.unmatchedColumns.map { high[$0] }
-        let third = Assignment.solve(cost: costMatrix(unconfirmed, remainingHigh), columns: remainingHigh.count,
+        let third = Assignment.solve(cost: costMatrix(unconfirmed, remainingHigh, buffer: settings.firstBuffer), columns: remainingHigh.count,
                                      limit: settings.unconfirmedMatchLimit)
         for m in third.matches { apply(remainingHigh[m.column], to: unconfirmed[m.row]) }
         for i in third.unmatchedRows { unconfirmed[i].state = .removed }
@@ -154,7 +195,8 @@ public final class ByteTracker {
         // 4. New tracks from confident detections nobody claimed.
         var born: [Track] = []
         for j in third.unmatchedColumns where remainingHigh[j].score >= settings.newTrackScore {
-            let t = Track(box: remainingHigh[j].box, score: remainingHigh[j].score, frame: frame)
+            let t = Track(box: remainingHigh[j].box, score: remainingHigh[j].score, frame: frame,
+                          color: remainingHigh[j].color)
             if frame == 1 { activate(t) }
             born.append(t)
         }

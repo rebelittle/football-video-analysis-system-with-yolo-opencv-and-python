@@ -25,14 +25,23 @@ protocol PlayerDetecting: AnyObject {
 final class TiledDetector {
     let detector: PlayerDetecting
     var overlap = 0.15
+    /// Replaces the detector's own frame scale (camera-view tuning, see
+    /// TrackingProfile). Only for our trained model: Vision's detector
+    /// works on whole 720p tiles and keeps its own.
+    var frameScaleOverride: Double?
 
     init(detector: PlayerDetecting) { self.detector = detector }
+
+    var frameScale: Double {
+        if let frameScaleOverride, detector is RFDETRDetector { return frameScaleOverride }
+        return detector.frameScale
+    }
 
     /// `frame` is a whole video frame with its extent at the origin.
     /// Returns boxes in the frame's pixels, top-left origin.
     func detect(frame: CIImage) throws -> [PlayerDetection] {
         let width = frame.extent.width, height = frame.extent.height
-        let scale = detector.frameScale
+        let scale = frameScale
         let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let tiles = Tiling.tiles(width: Double(width) * scale, height: Double(height) * scale,
                                  tileWidth: Double(detector.tileWidth), tileHeight: Double(detector.tileHeight),

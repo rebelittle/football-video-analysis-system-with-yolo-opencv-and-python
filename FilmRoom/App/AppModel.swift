@@ -121,9 +121,10 @@ final class AppModel {
     func videoURL(for clip: Clip) -> URL? { store?.videoURL(for: clip) }
 
     /// Starts an empty practice or game; clips are added with importClips.
-    func createGame(teamID: UUID, title: String, opponent: String) -> UUID {
+    func createGame(teamID: UUID, title: String, opponent: String, cameraView: CameraView = .allTwentyTwo) -> UUID {
         let fallback = "Practice " + Date().formatted(date: .abbreviated, time: .omitted)
-        let game = Game(teamID: teamID, title: title.isEmpty ? fallback : title, opponent: opponent)
+        let game = Game(teamID: teamID, title: title.isEmpty ? fallback : title, opponent: opponent,
+                        cameraView: cameraView)
         library.games.insert(game, at: 0)
         clearUndo()
         save()

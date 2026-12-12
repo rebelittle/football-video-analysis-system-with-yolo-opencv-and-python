@@ -109,13 +109,15 @@ public struct PlayTracking: Codable, Sendable, Equatable {
     /// Which detector made the boxes ("RF-DETR PlayerDetector",
     /// "Vision human rectangles"), so results can be compared.
     public var detector: String
+    /// The tracking tuning used (nil in results made before modes existed).
+    public var cameraView: CameraView?
     public var createdAt: Date
     public var tracks: [PlayerTrack]
     /// Group colors from the last split when no kits were saved.
     public var groupColors: [LabColor]
 
     public init(playID: UUID, clipID: UUID, clipStartSeconds: Double, frameInterval: Double, frameCount: Int = 0,
-                imageWidth: Int, imageHeight: Int, detector: String, createdAt: Date = Date(),
+                imageWidth: Int, imageHeight: Int, detector: String, cameraView: CameraView? = nil, createdAt: Date = Date(),
                 tracks: [PlayerTrack] = [], groupColors: [LabColor] = []) {
         self.schemaVersion = Self.currentSchema
         self.playID = playID
@@ -126,6 +128,7 @@ public struct PlayTracking: Codable, Sendable, Equatable {
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
         self.detector = detector
+        self.cameraView = cameraView
         self.createdAt = createdAt
         self.tracks = tracks
         self.groupColors = groupColors
