@@ -16,6 +16,12 @@ import Vision
 /// (bottom-left origin). That reading is checked by
 /// CameraMotionEstimatorTests on a Mac, not assumed.
 ///
+/// Known limit (seen on a Mac, 2026-12-12): on texture Vision can't lock
+/// onto (blurred noise there; possibly plain turf on real film) it reports
+/// "no movement" with full confidence. That can't be told apart from a
+/// still camera, so on such frames tracking falls back to the old,
+/// uncompensated behavior. Check on a real panning sideline clip.
+///
 /// Apple-only (Vision); FilmRoomKit still builds on Linux without it.
 public final class CameraMotionEstimator {
     /// Frames are shrunk to this width first: camera motion is a whole-

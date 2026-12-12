@@ -159,10 +159,21 @@ import CoreImage
 /// Apple platforms.
 final class CameraMotionEstimatorTests: XCTestCase {
     func testMeasuresAKnownPan() throws {
-        let noise = try XCTUnwrap(CIFilter(name: "CIRandomGenerator")?.outputImage)
-        let blur = try XCTUnwrap(CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: noise,
-                                                                              kCIInputRadiusKey: 3]))
-        let texture = try XCTUnwrap(blur.outputImage)
+        // An opaque "field" with solid rectangles of many colors. Vision
+        // can't register blurred random noise (it reports no movement),
+        // so the texture needs distinct shapes, like players and lines.
+        var seed: UInt64 = 42
+        func next() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 11) / Double(UInt64(1) << 53)
+        }
+        var texture = CIImage(color: CIColor(red: 0.15, green: 0.45, blue: 0.15))
+            .cropped(to: CGRect(x: -100, y: -100, width: 1160, height: 740))
+        for _ in 0..<150 {
+            let r = CGRect(x: next() * 1100 - 70, y: next() * 680 - 70, width: 10 + next() * 60, height: 10 + next() * 60)
+            texture = CIImage(color: CIColor(red: next(), green: next(), blue: next())).cropped(to: r)
+                .composited(over: texture)
+        }
         let rect = CGRect(x: 0, y: 0, width: 960, height: 540)
         let first = texture.cropped(to: rect)
         // Content moves right 24 px and DOWN 12 px on screen (top-left
@@ -172,6 +183,10 @@ final class CameraMotionEstimatorTests: XCTestCase {
         XCTAssertNil(estimator.estimate(frame: first))
         let m = try XCTUnwrap(estimator.estimate(frame: second))
         XCTAssertEqual(m.tx, 24, accuracy: 3)
+        // And back again: the opposite pan.
+        let back = try XCTUnwrap(estimator.estimate(frame: first))
+        XCTAssertEqual(back.tx, -24, accuracy: 3)
+        XCTAssertEqual(back.ty, -12, accuracy: 3)
         XCTAssertEqual(m.ty, 12, accuracy: 3)
         XCTAssertEqual(m.scale, 1, accuracy: 0.02)
     }
