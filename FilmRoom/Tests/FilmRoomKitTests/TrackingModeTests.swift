@@ -181,14 +181,21 @@ final class CameraMotionEstimatorTests: XCTestCase {
         let second = texture.transformed(by: CGAffineTransform(translationX: 24, y: -12)).cropped(to: rect)
         let estimator = CameraMotionEstimator()
         XCTAssertNil(estimator.estimate(frame: first))
+        // Compare the movement of the frame center: a tiny false zoom from
+        // Vision (about 0.4% seen on a Mac) shifts tx/ty, which are measured
+        // at the top-left corner, by a few pixels.
+        func centerShift(_ m: CameraMotion) -> (x: Double, y: Double) {
+            let c = m.apply(x: 480, y: 270)
+            return (c.x - 480, c.y - 270)
+        }
         let m = try XCTUnwrap(estimator.estimate(frame: second))
-        XCTAssertEqual(m.tx, 24, accuracy: 3)
+        XCTAssertEqual(centerShift(m).x, 24, accuracy: 3)
+        XCTAssertEqual(centerShift(m).y, 12, accuracy: 3)
+        XCTAssertEqual(m.scale, 1, accuracy: 0.02)
         // And back again: the opposite pan.
         let back = try XCTUnwrap(estimator.estimate(frame: first))
-        XCTAssertEqual(back.tx, -24, accuracy: 3)
-        XCTAssertEqual(back.ty, -12, accuracy: 3)
-        XCTAssertEqual(m.ty, 12, accuracy: 3)
-        XCTAssertEqual(m.scale, 1, accuracy: 0.02)
+        XCTAssertEqual(centerShift(back).x, -24, accuracy: 3)
+        XCTAssertEqual(centerShift(back).y, -12, accuracy: 3)
     }
 }
 #endif
