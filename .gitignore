@@ -169,3 +169,13 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# Game film (never commit video); tools/ stays in git
+game_film/raw/
+game_film/clips/
+game_film/work/
+game_film/datasets/
+game_film/runs/
+game_film/bin/
+*.mp4
+*.mov

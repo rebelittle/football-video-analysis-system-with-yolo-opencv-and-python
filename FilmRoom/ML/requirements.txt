@@ -5,7 +5,9 @@
 # torch/torchvision BSD-style, opencv-python-headless Apache-2.0,
 # numpy BSD-3-Clause, Pillow MIT-CMU.
 # Do not add ultralytics (AGPL-3.0 unless you buy an Enterprise license).
-rfdetr[coreml]>=1.13,<2
+# [train,loggers] pull in pytorch-lightning (Apache-2.0), tensorboard (Apache-2.0)
+# and wandb (MIT); training only, nothing ships in the app.
+rfdetr[coreml,train,loggers]>=1.13,<2
 trackers>=2.7,<3
 supervision>=0.33,<1
 coremltools>=9,<10
